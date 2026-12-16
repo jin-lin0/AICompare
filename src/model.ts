@@ -31,7 +31,7 @@ export interface Preferences {
   layout: Layout
   enter: boolean
   auto: boolean
-  native: boolean
+  embedByDefault: boolean
 }
 export function preferences(stored?: Partial<Preferences>): Preferences {
   const sites = stored?.sites ?? []
@@ -45,7 +45,7 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
     layout: stored?.layout ?? 'columns',
     enter: stored?.enter ?? true,
     auto: stored?.auto ?? false,
-    native: stored?.native ?? false,
+    embedByDefault: stored?.embedByDefault ?? true,
   }
 }
 export function normalizeUrl(raw: string) {
@@ -98,7 +98,7 @@ export function compose(prompt: string, round: Round, items: Source[]) {
   ].join('\n\n')
 }
 
-export type Action = 'send' | 'read' | 'ping' | 'refresh'
+export type Action = 'send' | 'read' | 'ping' | 'location' | 'refresh'
 export interface Command {
   kind: 'compare'
   action: Action
@@ -109,6 +109,7 @@ export interface Command {
 export interface Result {
   error?: string
   ready?: boolean
+  blocked?: string
   busy?: boolean
   text?: string
   url?: string

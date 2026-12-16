@@ -77,3 +77,112 @@ it('同一条回答里的多个段落一起提取，其他轮次不参与', () =
     '<div data-message-id="1"><div class="md-box-root">上一轮</div></div><div data-message-id="2"><div class="md-box-root">第一段</div><div class="md-box-root">第二段</div></div>'
   expect(snapshot(site('doubao')).text).toBe('第一段\n\n第二段')
 })
+
+describe('豆包输入框切换', () => {
+  const doubao = site('doubao')
+  const text = '第一行\n第二行'
+  let input: HTMLTextAreaElement
+  let button: HTMLButtonElement
+  let clicks: string[]
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    document.body.innerHTML =
+      '<main><textarea data-testid="chat_input_input"></textarea><button data-testid="chat_input_send_button">发送</button></main>'
+    input = document.querySelector('textarea')!
+    button = document.querySelector('button')!
+    clicks = []
+    button.addEventListener('click', () => {
+      const el = editor(doubao)!
+      clicks.push(el instanceof HTMLTextAreaElement ? el.value : el.textContent!)
+    })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  function swap(value = '') {
+    const rich = document.createElement('div')
+    rich.setAttribute('contenteditable', 'true')
+    rich.className = 'tiptap ProseMirror'
+    // Simulate ProseMirror's pre-wrap rendering. happy-dom strips single newlines.
+    vi.spyOn(rich, 'innerText', 'get').mockImplementation(() => rich.textContent ?? '')
+    rich.textContent = value
+    rich.addEventListener('paste', (event) => {
+      event.preventDefault()
+      rich.textContent += event.clipboardData!.getData('text/plain')
+    })
+    input.replaceWith(rich)
+    return rich
+  }
+  it('获得焦点时旧节点被替换，写入新编辑器并等待按钮就绪', async () => {
+    input.addEventListener('focus', () => swap(), { once: true })
+    button.disabled = true
+    const pending = submit(doubao, input, text)
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(clicks).toEqual([])
+    button.disabled = false
+    await vi.advanceTimersByTimeAsync(400)
+    await pending
+    expect(clicks).toEqual([text])
+  })
+  it('写入后旧节点消失，新节点没有保留文字时重新填写', async () => {
+    input.addEventListener('input', () => setTimeout(() => swap(), 35), { once: true })
+    const pending = submit(doubao, input, text)
+    await vi.advanceTimersByTimeAsync(2400)
+    await pending
+    expect(clicks).toEqual([text])
+  })
+  it('新编辑器已带入原问题时不重复追加', async () => {
+    input.addEventListener('input', () => swap('第一行\n\n第二行'), { once: true })
+    const pending = submit(doubao, input, text)
+    await vi.advanceTimersByTimeAsync(2200)
+    await pending
+    expect(clicks).toEqual(['第一行\n\n第二行'])
+  })
+  it('清空重绘后只补写一次', async () => {
+    const changes = vi.fn()
+    input.addEventListener('input', changes)
+    input.addEventListener(
+      'input',
+      () => {
+        input.value = ''
+      },
+      { once: true },
+    )
+    const pending = submit(doubao, input, text)
+    await vi.advanceTimersByTimeAsync(2300)
+    await pending
+    expect(changes).toHaveBeenCalledTimes(2)
+    expect(clicks).toEqual([text])
+  })
+  it('焦点变化后遇到草稿时保留原文，不发送', async () => {
+    input.addEventListener('focus', () => swap('草稿'), { once: true })
+    const pending = expect(submit(doubao, input, text)).rejects.toThrow('草稿')
+    await vi.advanceTimersByTimeAsync(1000)
+    await pending
+    expect(editor(doubao)?.innerText).toBe('草稿')
+    expect(clicks).toEqual([])
+  })
+  it('遇到遮挡对话框时不尝试给其他表单填入问题', async () => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div role="dialog"><textarea placeholder="反馈"></textarea></div>',
+    )
+    input.closest('main')!.setAttribute('aria-hidden', 'true')
+    expect(editor(doubao)).toBeUndefined()
+    const pending = expect(submit(doubao, input, text)).rejects.toThrow('弹窗')
+    await vi.advanceTimersByTimeAsync(250)
+    await pending
+    expect(document.querySelector('div textarea')?.textContent).toBe('')
+    expect(clicks).toEqual([])
+  })
+})
+
+it('DeepSeek 备用消息结构不会把用户消息和思考内容作为答案', () => {
+  document.body.innerHTML = '<div class="ds-chat-message ds-user-message">用户提问</div>'
+  expect(snapshot(site('deepseek')).text).toBe('')
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<div class="ds-chat-message"><section class="ds-think-content">推理中</section><p>完整答案</p></div>',
+  )
+  expect(snapshot(site('deepseek')).text).toBe('完整答案')
+})

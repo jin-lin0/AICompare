@@ -82,3 +82,8 @@ describe('网站管理', () => {
       'https://example.org/new?mode=chat',
     ))
 })
+
+it('默认优先内嵌，保留用户指定的阅读模式', () => {
+  expect(preferences().embedByDefault).toBe(true)
+  expect(preferences({ embedByDefault: false }).embedByDefault).toBe(false)
+})

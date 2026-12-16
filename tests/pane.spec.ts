@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Pane } from '../src/pane'
+import { pair } from '../src/browser/link'
+import { builtin, type Result } from '../src/model'
+
+vi.mock('../src/browser/link', () => ({
+  BrowserLink: class {
+    connected = true
+    waitReady = vi.fn()
+    request = vi.fn()
+    detachFrame = vi.fn()
+    frameAlive = vi.fn().mockResolvedValue(false)
+    attach = vi.fn()
+    openTab = vi.fn()
+  },
+  pair: vi.fn(),
+}))
+
+describe('内嵌网页的回答状态', () => {
+  let pane: Pane
+  beforeEach(() => {
+    vi.useFakeTimers()
+    pane = new Pane(builtin[0], true, false)
+    pane.mode = 'framed'
+    pane.frameUrl = pane.site.url
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  function ask(sample: () => Result) {
+    vi.mocked(pane.link.request).mockImplementation(async (action) =>
+      action === 'read' ? sample() : {},
+    )
+    return pane.send('round', 'test')
+  }
+  it('首段可立即阅读，等待官网停止生成后才完成', async () => {
+    let result = { text: '第一段', busy: true }
+    const pending = ask(() => result)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(pane.reply).toMatchObject({ stage: 'generating', text: '第一段' })
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(pane.inProgress).toBe(true)
+    result = { text: '第一段和第二段', busy: false }
+    await vi.advanceTimersByTimeAsync(2000)
+    await pending
+    expect(pane.reply).toMatchObject({ stage: 'done', text: result.text })
+    expect(pane.link.openTab).not.toHaveBeenCalled()
+  })
+  it('没有生成信号或回答时及时停止等待，不重复提交', async () => {
+    const pending = ask(() => ({ text: '', busy: false }))
+    await vi.advanceTimersByTimeAsync(20500)
+    await pending
+    expect(pane.reply?.error).toContain('未读到回答')
+    expect(pane.inProgress).toBe(false)
+    expect(
+      vi.mocked(pane.link.request).mock.calls.filter(([action]) => action === 'send'),
+    ).toHaveLength(1)
+  })
+  it('官网仍在思考时允许延迟首段', async () => {
+    let result = { text: '', busy: true }
+    const pending = ask(() => result)
+    await vi.advanceTimersByTimeAsync(22000)
+    expect(pane.inProgress).toBe(true)
+    result = { text: '延迟到达', busy: false }
+    await vi.advanceTimersByTimeAsync(2000)
+    await pending
+    expect(pane.reply?.stage).toBe('done')
+  })
+  it('完整加载后再次握手丢失，不断开仍可用的原文档', async () => {
+    vi.mocked(pane.link.frameAlive).mockResolvedValue(true)
+    const el = { contentWindow: window, isConnected: true } as unknown as HTMLIFrameElement
+    await pane.onLoad(el)
+    expect(pane.mode).toBe('framed')
+    expect(pane.frameError).toBe('')
+    expect(pane.link.detachFrame).not.toHaveBeenCalled()
+  })
+  it('网页迟到的连接可以恢复，不需要刷新丢掉草稿', async () => {
+    const el = { contentWindow: window, isConnected: true } as unknown as HTMLIFrameElement
+    await pane.onLoad(el)
+    vi.mocked(pair).mockResolvedValueOnce({ tabId: 4, documentId: 'chat' })
+    vi.mocked(pane.link.request).mockResolvedValue({})
+    await pane.onLoad(el, true)
+    expect(pane.mode).toBe('framed')
+    expect(pane.frameError).toBe('')
+    expect(pane.link.attach).toHaveBeenCalledWith({ tabId: 4, documentId: 'chat' })
+  })
+  it('自动化连接失败仍保留手动访问的原网页', async () => {
+    const el = { contentWindow: window, isConnected: true } as unknown as HTMLIFrameElement
+    await pane.onLoad(el)
+    expect(pane.frameUrl).toBe(pane.site.url)
+    expect(pane.frameError).toBeTruthy()
+    expect(pane.link.openTab).not.toHaveBeenCalled()
+  })
+})

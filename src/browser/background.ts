@@ -14,11 +14,12 @@ chrome.action.onClicked.addListener(async () => {
 // or a helper tab subsequently used to navigate to another origin.
 const key = (tabId: number) => 'helper-' + tabId
 type Owned = { owner: number; origin: string }
-async function release(tabId: number, owner: number) {
+async function release(tabId: number, owner: number, keep = false) {
   const name = key(tabId)
   const info = (await chrome.storage.session.get(name))[name] as Owned | undefined
   if (info?.owner !== owner) return
   await chrome.storage.session.remove(name)
+  if (keep) return
   const tab = await chrome.tabs.get(tabId).catch(() => undefined)
   const url = tab?.pendingUrl || tab?.url
   if (url && new URL(url).origin === info.origin) await chrome.tabs.remove(tabId).catch(() => {})
@@ -37,13 +38,16 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       .then(() => respond(true))
     return true
   }
-  if (msg.kind === 'compare:release') {
-    release(msg.tabId, owner).then(() => respond(true))
+  if (msg.kind === 'compare:release' || msg.kind === 'compare:keep') {
+    release(msg.tabId, owner, msg.kind === 'compare:keep').then(() => respond(true))
     return true
   }
 })
 chrome.tabs.onRemoved.addListener(async (id) => {
+  const dnr = chrome.declarativeNetRequest
   const items = await chrome.storage.session.get(null)
+  if ((await dnr.getSessionRules({ ruleIds: [id] })).length)
+    await dnr.updateSessionRules({ removeRuleIds: [id] })
   await chrome.storage.session.remove(key(id))
   for (const [name, record] of Object.entries(items)) {
     if (name.startsWith('helper-') && (record as Owned).owner === id)

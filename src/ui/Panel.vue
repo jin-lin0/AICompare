@@ -1,18 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import {
   PhArrowsInSimple,
   PhArrowsOutSimple,
   PhArrowSquareOut,
   PhArrowClockwise,
-  PhChatsCircle,
   PhCaretDown,
   PhNotePencil,
   PhCopy,
   PhDotsThree,
   PhX,
   PhSparkle,
-  PhBookOpenText,
   PhBrowser,
   PhCircleNotch,
   PhWarningCircle,
@@ -40,7 +38,29 @@ const emit = defineEmits<{
 const history = ref<HTMLDivElement>()
 const keepBottom = ref(true)
 const read = ref(false)
-const showFrame = computed(() => props.pane.mode === 'framed' && !read.value)
+const frame = ref<HTMLIFrameElement>()
+const showFrame = computed(() => !!props.pane.frameUrl && !read.value)
+function ready(event: MessageEvent) {
+  if (
+    !frame.value ||
+    event.source !== frame.value.contentWindow ||
+    event.origin !== new URL(props.pane.site.url).origin ||
+    event.data?.kind !== 'compare:ready' ||
+    (props.pane.status !== '连接中' && props.pane.mode !== 'reader')
+  )
+    return
+  void props.pane.onLoad(frame.value, true)
+}
+onMounted(() => window.addEventListener('message', ready))
+onBeforeUnmount(() => window.removeEventListener('message', ready))
+// Keep a manually usable iframe on screen when pairing fails. Only switch to
+// the reader once a question actually goes to a fallback tab.
+watch(
+  () => props.pane.mode === 'reader' && props.pane.inProgress,
+  (fallback) => {
+    if (fallback) read.value = true
+  },
+)
 const answer = computed(() => props.pane.reply)
 const info = computed(
   () =>
@@ -60,6 +80,18 @@ async function run(action: () => Promise<unknown>) {
     emit('toast', message(error))
   }
 }
+async function showOriginal() {
+  if (props.pane.mode === 'preparing') return
+  if (!props.pane.frameUrl) await props.pane.embed()
+  read.value = false
+}
+
+async function copyPrompt() {
+  await navigator.clipboard.writeText(props.pane.lastPrompt)
+  emit('toast', '问题已复制')
+  if (!showFrame.value) await showOriginal()
+}
+
 function copy(text: string) {
   if (!text) return emit('toast', '没有可复制的回答')
   void run(async () => {
@@ -72,6 +104,12 @@ watch(
   async () => {
     await nextTick()
     if (history.value && keepBottom.value) history.value.scrollTop = history.value.scrollHeight
+  },
+)
+watch(
+  () => props.pane.session,
+  () => {
+    if (!props.pane.messages.length) read.value = false
   },
 )
 watch(
@@ -136,14 +174,17 @@ function scroll() {
         >
           <PhArrowClockwise />
         </button>
-        <button
-          v-if="pane.mode === 'reader' && pane.messages.length"
-          class="icon drop-small"
-          title="前往官网对话"
-          @click="run(() => pane.open())"
-        >
-          <PhArrowSquareOut />
-        </button>
+        <div class="view-toggle" role="group" aria-label="显示模式">
+          <button
+            title="内嵌官网"
+            :aria-pressed="showFrame"
+            :disabled="pane.mode === 'preparing' || (pane.inProgress && !pane.frameUrl)"
+            @click="run(showOriginal)"
+          >
+            官网
+          </button>
+          <button title="阅读模式" :aria-pressed="!showFrame" @click="read = true">阅读</button>
+        </div>
         <button class="icon" :title="full ? '退出全屏' : '全屏'" @click="emit('full')">
           <PhArrowsInSimple v-if="full" /><PhArrowsOutSimple v-else />
         </button>
@@ -155,12 +196,7 @@ function scroll() {
           <button :disabled="pane.inProgress" @click="run(() => pane.refresh())">
             <PhArrowClockwise />刷新
           </button>
-          <button @click="run(() => pane.open())"><PhArrowSquareOut />打开官网</button>
-          <button v-if="pane.mode === 'framed'" @click="read = !read">
-            <component :is="read ? PhBrowser : PhBookOpenText" />{{
-              read ? '显示官网' : '阅读模式'
-            }}
-          </button>
+          <button @click="run(() => pane.open())"><PhArrowSquareOut />在新标签页打开</button>
           <hr />
           <button v-if="pane.lastPrompt" @click="copy(pane.lastPrompt)">
             <PhCopy />{{ pane.fusion ? '复制融合提问' : '复制本轮问题' }}
@@ -177,16 +213,18 @@ function scroll() {
     </header>
     <div class="body">
       <iframe
-        v-if="pane.mode === 'framed'"
+        ref="frame"
+        v-if="pane.frameUrl"
         v-show="showFrame"
         :key="pane.revision"
+        :name="pane.key + '-' + pane.revision"
         :src="pane.frameUrl"
         :title="pane.name"
         referrerpolicy="no-referrer"
         allow="clipboard-write"
         @load="(e) => pane.onLoad(e.target as HTMLIFrameElement)"
       ></iframe>
-      <div class="empty" v-if="pane.mode === 'preparing' || pane.status === '连接中'">
+      <div class="empty" v-if="pane.mode === 'preparing'">
         <PhCircleNotch class="spin" />
       </div>
       <div class="empty" v-else-if="pane.mode === 'blocked'">
@@ -218,15 +256,30 @@ function scroll() {
       <div v-else-if="!showFrame" class="empty">
         <SiteIcon :id="pane.site.id" />
         <h2>{{ pane.site.name }}</h2>
-        <button class="ghost" @click="run(() => pane.open())">打开官网<PhArrowSquareOut /></button>
-        <button class="ghost" v-if="pane.mode === 'framed'" @click="read = false">
-          <PhChatsCircle />返回网页
+        <button v-if="!pane.frameError" class="ghost" @click="run(showOriginal)">
+          <PhBrowser />显示官网
         </button>
+      </div>
+      <div class="error" v-if="pane.frameError">
+        <PhWarningCircle /><span>{{ pane.frameError }}</span>
+        <button
+          :disabled="pane.inProgress"
+          @click="
+            run(async () => {
+              await pane.embed()
+              read = false
+            })
+          "
+        >
+          重新加载
+        </button>
+        <button title="关闭提示" @click="pane.frameError = ''"><PhX /></button>
       </div>
       <div class="error" v-if="answer?.error">
         <PhWarningCircle /><span>{{ answer.error }}</span>
-        <button @click="copy(pane.lastPrompt)" title="复制提问"><PhCopy /></button>
-        <button @click="run(() => pane.open())">官网</button>
+        <button @click="run(copyPrompt)">
+          <PhCopy />{{ showFrame ? '复制问题' : '复制并显示官网' }}
+        </button>
         <button v-if="!pane.fusion" @click="emit('manual')">补录</button>
         <button v-if="!answer.sent || pane.fusion" @click="emit('retry')">重试</button>
       </div>

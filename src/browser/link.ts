@@ -27,6 +27,15 @@ export async function register(site: Site) {
       id,
       (async () => {
         if (!(await access(site))) throw new Error('请授权访问 ' + site.name)
+        // Built-in hosts already have a document_start bridge declared in the manifest.
+        if (
+          chrome.runtime
+            .getManifest()
+            .content_scripts?.some(
+              (entry) => entry.matches?.includes(pattern(site)) && entry.js?.includes('bridge.js'),
+            )
+        )
+          return
         if (!(await chrome.scripting.getRegisteredContentScripts({ ids: [id] })).length) {
           await chrome.scripting.registerContentScripts([
             {
@@ -62,18 +71,74 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   }
 })
 const home = chrome.tabs.getCurrent()
-export async function pair(site: Site, frame: Window): Promise<Endpoint | undefined> {
+// Match only the standalone framing directive on DeepSeek chat documents.
+// Other CSPs, top-level navigations and frames outside this workspace don't match.
+export async function prepareFrame(site: Site) {
+  if (site.id !== 'deepseek' || new URL(site.url).origin !== 'https://chat.deepseek.com') return
+  const tabId = (await home)?.id
+  if (!tabId) return
+  const dnr = chrome.declarativeNetRequest
+  const header = 'content-security-policy'
+  const policy = [
+    "frame-ancestors 'none'",
+    "frame-ancestors 'none';",
+    "frame-ancestors 'self'",
+    "frame-ancestors 'self';",
+  ]
+  await dnr.updateSessionRules({
+    removeRuleIds: [tabId],
+    addRules: [
+      {
+        id: tabId,
+        condition: {
+          tabIds: [tabId],
+          initiatorDomains: [chrome.runtime.id, 'chat.deepseek.com'],
+          urlFilter: '|https://chat.deepseek.com/',
+          resourceTypes: [dnr.ResourceType.SUB_FRAME],
+          responseHeaders: [{ header, values: policy }],
+          excludedResponseHeaders: [{ header, excludedValues: policy }],
+        },
+        action: {
+          type: dnr.RuleActionType.MODIFY_HEADERS,
+          responseHeaders: [
+            {
+              header,
+              operation: dnr.HeaderOperation.SET,
+              value: 'frame-ancestors ' + location.origin,
+            },
+          ],
+        },
+      },
+    ],
+  })
+}
+
+export async function pair(site: Site, frame: HTMLIFrameElement): Promise<Endpoint | undefined> {
   const tabId = (await home)?.id
   if (!tabId) return
   const origin = new URL(site.url).origin
   const key = crypto.randomUUID()
   return new Promise((resolve) => {
     pairs.set(key, { tabId, origin, connect: resolve })
-    frame.postMessage({ kind: 'compare:pair', key }, origin)
+    // Chrome delivers this probe in the isolated extension world. Only the matching
+    // direct child can answer it. Chat content is sent only to its verified documentId.
+    const probe = (fallback = false) => {
+      if (!pairs.has(key) || !frame.isConnected) return
+      if (frame.name) {
+        void chrome.tabs
+          .sendMessage(tabId, { kind: 'compare:probe', panel: frame.name, key })
+          .catch(() => {})
+      }
+      // Some navigations clear window.name. Keep the origin-checked handshake for those.
+      if (fallback || !frame.name)
+        frame.contentWindow?.postMessage({ kind: 'compare:pair', key }, origin)
+    }
+    probe()
+    setTimeout(() => probe(true), 250)
+    setTimeout(() => probe(true), 1250)
     setTimeout(() => {
-      pairs.delete(key)
-      resolve(undefined)
-    }, 1800)
+      if (pairs.delete(key)) resolve(undefined)
+    }, 3500)
   })
 }
 
@@ -84,6 +149,16 @@ export class BrowserLink {
   constructor(readonly site: Site) {}
   attach(endpoint: Endpoint) {
     this.end = endpoint
+  }
+  detachFrame() {
+    this.end = this.fallback ? { tabId: this.fallback } : undefined
+  }
+  async frameAlive() {
+    if (!this.end?.documentId) return false
+    return this.request('location').then(
+      () => true,
+      () => false,
+    )
   }
   get hasTab() {
     return !!this.fallback
@@ -101,6 +176,8 @@ export class BrowserLink {
         (!existing.url || new URL(existing.url).origin === new URL(this.site.url).origin)
       ) {
         if (active) {
+          // Hand the tab over to the user. Resetting this pane must not close a manual draft.
+          await chrome.runtime.sendMessage({ kind: 'compare:keep', tabId: existing.id })
           await chrome.windows.update(existing.windowId, { focused: true })
           await chrome.tabs.update(this.fallback, { active: true })
         }
@@ -123,20 +200,21 @@ export class BrowserLink {
     }
     this.fallback = tab.id
     this.end = { tabId: tab.id }
+    if (active) return
     await chrome.runtime.sendMessage({
       kind: 'compare:owned',
       tabId: tab.id,
       origin: new URL(this.site.url).origin,
     })
   }
+  async currentUrl() {
+    const result = await this.request('location').catch(() => null)
+    return result?.url && new URL(result.url).origin === new URL(this.site.url).origin
+      ? result.url
+      : this.site.url
+  }
   async focus() {
-    if (this.hasTab) return this.openTab(true)
-    const result = await this.request('ping').catch(() => null)
-    const url =
-      result?.url && new URL(result.url).origin === new URL(this.site.url).origin
-        ? result.url
-        : this.site.url
-    await chrome.tabs.create({ url })
+    await chrome.tabs.create({ url: await this.currentUrl() })
   }
   async request(action: Command['action'], id?: string, text?: string): Promise<Result> {
     if (!this.end || this.closed) throw new Error('网页未连接')
@@ -151,15 +229,15 @@ export class BrowserLink {
     return result
   }
   async waitReady() {
-    let connected = false,
-      ready = false
-    for (let index = 0; index < 60 && !this.closed; index++) {
+    let connected = false
+    for (let index = 0; index < 40 && !this.closed; index++) {
       const ping = await this.request('ping').catch(() => undefined)
-      if (ready && ping?.ready) return
-      ready = !!ping?.ready
+      if (ping?.blocked) throw Error(ping.blocked)
+      if (ping?.ready) return
       connected ||= !!ping
-      if (ping?.url && /\/(login|sign_in|signin)(\/|$|\?)/i.test(ping.url)) break
-      await sleep(320)
+      if (ping?.url && /\/(login|sign_in|signin)(\/|$|\?)/i.test(ping.url))
+        throw Error('请先登录' + this.site.name)
+      await sleep(250)
     }
     throw Error(connected ? '请先登录或检查官网输入框' : '网页未连接，请打开官网检查')
   }

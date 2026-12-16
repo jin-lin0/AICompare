@@ -1,5 +1,5 @@
 import { markRaw, reactive, type Raw } from 'vue'
-import { BrowserLink, register, pair, requestAccess } from './browser/link'
+import { BrowserLink, register, pair, requestAccess, prepareFrame } from './browser/link'
 import type { Site, Exchange } from './model'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -16,9 +16,12 @@ export class Pane {
   selected = true
   session = 0
   revision = 0
+  pairing = 0
   lastPrompt = ''
   status = ''
   frameUrl = ''
+  frameError = ''
+  frameSetupFailed = false
   inProgress = false
   deadline?: number
   constructor(
@@ -34,12 +37,14 @@ export class Pane {
   get name() {
     return this.site.name + (this.fusion ? ' · 融合' : '')
   }
-  async init() {
+  async init(embed = this.native): Promise<void> {
     const session = this.session
+    this.mode = 'preparing'
+    this.status = ''
     try {
       await register(this.site)
       if (this.session !== session) return
-      if (this.native) this.loadFrame(this.site.url)
+      if (embed) await this.embed()
       else this.reader()
     } catch (error) {
       if (session !== this.session) return
@@ -47,38 +52,85 @@ export class Pane {
       this.status = message(error)
     }
   }
-  async authorize() {
+  async authorize(embed = this.native) {
     await requestAccess(this.site)
-    await this.init()
+    await this.init(embed)
   }
-  reader() {
+  async embed(): Promise<void> {
+    if (this.mode === 'framed') return
+    if (this.mode === 'blocked') return this.authorize(true)
+    if (this.mode === 'reader' && this.inProgress) throw Error('请先停止等待')
+    const link = this.link
+    this.mode = 'preparing'
+    this.frameError = ''
+    const rev = this.revision
+    // If the rule is unavailable, try a regular iframe and keep the reader as fallback.
+    const [url, setupFailed] = await Promise.all([
+      link.currentUrl(),
+      prepareFrame(this.site).then(
+        () => false,
+        () => true,
+      ),
+    ])
+    if (this.link !== link || rev !== this.revision) return
+    this.frameSetupFailed = setupFailed
+    this.loadFrame(url)
+  }
+  reader(error = '') {
     clearTimeout(this.deadline)
+    this.link.detachFrame()
+    this.frameError = error
     this.mode = 'reader'
-    this.frameUrl = ''
+    // Keep a loaded site available for manual use even if automation cannot connect.
+    if (!error) this.frameUrl = ''
     this.status = ''
   }
   loadFrame(url: string) {
     clearTimeout(this.deadline)
+    this.frameError = ''
     this.frameUrl = url
     this.mode = 'framed'
     this.revision++
     this.status = '连接中'
-    this.deadline = window.setTimeout(() => this.reader(), 20000)
+    this.deadline = window.setTimeout(() => this.reader('官网加载超时'), 20000)
   }
-  async onLoad(el: HTMLIFrameElement) {
-    if (!el.contentWindow || this.mode !== 'framed') return
+  async onLoad(el: HTMLIFrameElement, early = false) {
+    // A late document_start handshake can recover a timed-out frame, unless
+    // the pane has already started a different conversation in a helper tab.
+    const recovering =
+      this.mode === 'reader' && !!this.frameUrl && !this.inProgress && !this.link.hasTab
+    if (!el.contentWindow || (this.mode !== 'framed' && !recovering)) return
     const rev = this.revision
-    const endpoint = await pair(this.site, el.contentWindow)
-    if (this.revision !== rev || this.mode !== 'framed' || !el.isConnected) return
+    const attempt = ++this.pairing
+    const link = this.link
+    const endpoint = await pair(this.site, el)
+    // The document can connect before load. A second missing acknowledgement
+    // must not invalidate the working endpoint established at document_start.
+    if (!endpoint && (early || (await link.frameAlive()))) return
+    if (
+      this.revision !== rev ||
+      this.pairing !== attempt ||
+      (this.mode !== 'framed' && !(recovering && !this.inProgress && !link.hasTab)) ||
+      !el.isConnected
+    )
+      return
     clearTimeout(this.deadline)
     if (!endpoint) {
-      this.reader()
+      this.reader(this.frameSetupFailed ? '内嵌规则未生效，请重新加载扩展' : '自动填写未连接')
       return
     }
+    this.mode = 'framed'
+    this.frameError = ''
     this.link.attach(endpoint)
     this.status = ''
     const ping = await this.link.request('ping').catch(() => null)
-    if (ping?.url && /\/(sign_in|login|signin)\b/.test(ping.url)) this.status = '需登录'
+    if (
+      rev === this.revision &&
+      this.pairing === attempt &&
+      ping?.url &&
+      /\/(sign_in|login|signin)\b/.test(ping.url)
+    )
+      this.status = '需登录'
   }
   async open() {
     if (this.mode === 'reader') await this.link.openTab(true)
@@ -88,8 +140,9 @@ export class Pane {
     if (this.inProgress) throw Error('请等待当前回答完成')
     if (this.mode === 'blocked') return this.authorize()
     if (this.mode === 'framed') {
-      const { url } = await this.link.request('ping').catch(() => ({ url: this.site.url }))
-      this.loadFrame(url || this.site.url)
+      this.loadFrame(await this.link.currentUrl())
+    } else if (this.frameUrl && !this.link.hasTab) {
+      await this.embed()
     } else if (this.link.hasTab) {
       await this.link.openTab()
       await this.link.request('refresh')
@@ -101,6 +154,8 @@ export class Pane {
     this.dispose()
     this.native = native
     this.messages = []
+    this.frameUrl = ''
+    this.frameError = ''
     this.lastPrompt = ''
     this.status = ''
     this.link = markRaw(new BrowserLink(this.site))
@@ -149,10 +204,11 @@ export class Pane {
       await this.link.request('send', id, question)
       item.sent = true
       let changed = Date.now()
+      let sawBusy = false
       // The per-round id and document endpoint prevent an older reply from being
       // reused if a tab is reloaded, switched or a new round starts.
       while (Date.now() - started < 360000) {
-        await wait(650)
+        await wait(item.text ? 400 : 250)
         if (session !== this.session) return
         const result = await this.link.request('read', id)
         if (session !== this.session) return
@@ -161,8 +217,15 @@ export class Pane {
           item.text = result.text || ''
           item.stage = item.text ? 'generating' : 'waiting'
         }
-        if (result.busy) changed = Date.now()
-        if (item.text && Date.now() - changed >= 3000) {
+        const idle = Date.now() - changed
+        if (!item.text && idle >= (result.busy ? 90000 : 20000))
+          throw Error('未读到回答，请查看官网或补录')
+        if (result.busy) {
+          sawBusy = true
+          if (item.text && idle >= 45000) throw Error('生成状态未更新，请查看官网')
+          continue
+        }
+        if (item.text && idle >= (sawBusy ? 1200 : 3000)) {
           item.stage = 'done'
           return
         }

@@ -80,6 +80,12 @@ async function run(action: () => Promise<unknown>) {
 }
 function options(patch: Partial<Preferences>) {
   Object.assign(prefs.value, patch)
+  if (patch.embedByDefault) {
+    // Keep open conversations and drafts in their current browser context.
+    for (const pane of panels.value) {
+      if (pane.mode === 'reader' && !pane.messages.length && !pane.link.hasTab) pane.reset(true)
+    }
+  }
 }
 function savePanels(next: Pane[]) {
   panels.value = next
@@ -103,7 +109,7 @@ watch(
 onMounted(async () => {
   const saved = await chrome.storage.local.get('preferences')
   prefs.value = preferences(saved.preferences as Partial<Preferences>)
-  panels.value = prefs.value.active.map((id) => createPane(resolve(id), prefs.value.native))
+  panels.value = prefs.value.active.map((id) => createPane(resolve(id), prefs.value.embedByDefault))
   loaded.value = true
   window.addEventListener('keydown', escape)
   input.value?.focus()
@@ -138,7 +144,7 @@ function close(pane: Pane) {
 function reset(pane: Pane) {
   if (pane.inProgress) return
   if (!pane.fusion) invalidate(pane)
-  pane.reset(prefs.value.native)
+  pane.reset(prefs.value.embedByDefault)
 }
 function resetAll() {
   if (busy.value) return
@@ -165,7 +171,7 @@ async function choose(s: Site, replace?: Pane) {
   }
   await requestAccess(s)
   if (active.value.includes(s.id)) return
-  const pane = createPane(s, prefs.value.native)
+  const pane = createPane(s, prefs.value.embedByDefault)
   if (replace) {
     replace.dispose()
     invalidate(replace)
@@ -190,7 +196,7 @@ async function saveSite(s: Site) {
         if (p.site.id !== s.id) return p
         invalidate(p)
         p.dispose()
-        return createPane(s, prefs.value.native)
+        return createPane(s, prefs.value.embedByDefault)
       }),
     )
     if (merged.value?.site.id === s.id) forgetFusion()
@@ -198,7 +204,7 @@ async function saveSite(s: Site) {
       await revoke(old)
   } else {
     prefs.value.sites.push(s)
-    savePanels([...panels.value, createPane(s, prefs.value.native)])
+    savePanels([...panels.value, createPane(s, prefs.value.embedByDefault)])
   }
   settings.value = ''
   full.value = ''
@@ -209,7 +215,7 @@ async function removeSite(s: Site) {
   const pane = panels.value.find((p) => p.site.id === s.id)
   if (pane) {
     if (panels.value.length === 1)
-      savePanels([...panels.value, createPane(builtin[0], prefs.value.native)])
+      savePanels([...panels.value, createPane(builtin[0], prefs.value.embedByDefault)])
     close(pane)
   }
   if (merged.value?.site.id === s.id) forgetFusion()
@@ -267,7 +273,7 @@ async function fuse() {
   try {
     if (!(await access(site))) throw Error('请重新选择并授权融合网站')
     forgetFusion()
-    const panel = createPane(site, prefs.value.native, true)
+    const panel = createPane(site, prefs.value.embedByDefault, true)
     merged.value = panel
     full.value = ''
     await nextTick()
@@ -299,7 +305,7 @@ function confirmReply() {
 <template>
   <main v-if="loaded">
     <header class="toolbar">
-      <div class="brand"><img src="/icon.png" alt="" />并问</div>
+      <div class="brand"><img src="/icon.png" alt="" />AICompare</div>
       <div class="divider"></div>
       <button class="ghost" :disabled="busy" @click="resetAll"><PhNotePencil />新建会话</button>
       <div class="end tools">

@@ -4,7 +4,7 @@ import type { Site } from '../model'
 type Selectors = { input?: string; send?: string; answer: string }
 const sites: Record<string, Selectors> = {
   deepseek: {
-    input: '#chat-input,textarea[placeholder*="DeepSeek"]',
+    input: '#chat-input,textarea[placeholder*="DeepSeek"],textarea.ds-scroll-area',
     send: '.ds-icon-button:has(svg path[d*="M8.3125"]),div[role="button"]:has(svg[viewBox="0 0 14 16"]), .ds-icon-button:has(svg[viewBox="0 0 16 16"] path[d^="M8 1."])',
     answer:
       '.ds-assistant-message-main-content, .ds-markdown:not(.ds-think-content .ds-markdown):not([class*="thinking"] .ds-markdown)',
@@ -87,10 +87,19 @@ function find(...selectors: (string | undefined)[]) {
     if (node) return node
   }
 }
+export function doubaoDialogOpen() {
+  return (
+    !!find('[role="dialog"],dialog[open]') &&
+    !!document.querySelector(
+      'main[aria-hidden=true], main[inert], [aria-hidden=true] [data-testid=chat_input_input], [aria-hidden=true] .tiptap.ProseMirror',
+    )
+  )
+}
 export function editor(site: Site) {
   // Doubao swaps its placeholder textarea for a rich editor on focus.
   // Don't fall through to an unrelated search/feedback field during the swap.
   if (site.id === 'doubao' && !site.input) {
+    if (doubaoDialogOpen()) return
     const field = find(
       '.tiptap.ProseMirror[contenteditable=true],.flow-chat-editor [contenteditable=true],[data-slate-editor=true][contenteditable=true]',
       sites.doubao.input,
@@ -185,7 +194,7 @@ export async function fill(input: HTMLElement, text: string) {
         )
         if (!unhandled) await pause(100)
       }
-      if (!value(input)) {
+      if (input.isConnected && document.activeElement === input && !value(input)) {
         document.execCommand('insertText', false, text)
       }
     }
@@ -206,12 +215,13 @@ async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
   initial.focus()
   let field: HTMLElement | undefined
   let mounted = 0
-  let written = 0
+  let written = -Infinity
   let attempts = 0
   let verified = 0
   const start = Date.now()
   while (Date.now() - start < 8000) {
     await pause(90)
+    if (doubaoDialogOpen()) throw new Error('请先处理豆包弹窗')
     const current = editor(site)
     const now = Date.now()
     if (current !== field) {
@@ -317,6 +327,9 @@ export function answerNodes(site: Site) {
     ? [site.answer]
     : [
         sites[site.id]?.answer,
+        site.id === 'deepseek'
+          ? '.ds-chat-message:not([class*="user"]):not([class*="system"])'
+          : undefined,
         '[data-message-author-role="assistant"],[data-role="assistant"],[data-testid="assistant-message"],.assistant-message',
         '.markdown-body, .markdown',
       ]
@@ -325,7 +338,7 @@ export function answerNodes(site: Site) {
     const nodes = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
       (node) =>
         !node.closest(
-          '[data-message-author-role="user"],[data-role="user"],[contenteditable=true],aside,nav,form,[data-testid="send_message"]',
+          '[data-message-author-role="user"],[data-role="user"],[contenteditable=true],aside,nav,form,[data-testid="send_message"],.ds-user-message,.ds-chat-message[class*="user"],[data-message-role="user"]',
         ),
     )
     if (nodes.length) return nodes.filter((n) => !n.parentElement?.closest(selector))

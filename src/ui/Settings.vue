@@ -109,8 +109,8 @@ onMounted(() => dialog.value?.showModal())
           >新会话优先内嵌官网<input
             type="checkbox"
             role="switch"
-            :checked="prefs.native"
-            @change="emit('options', { native: !prefs.native })"
+            :checked="prefs.embedByDefault"
+            @change="emit('options', { embedByDefault: !prefs.embedByDefault })"
         /></label>
       </div>
       <div v-if="section === 'fusion'" class="options">
