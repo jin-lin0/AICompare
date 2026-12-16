@@ -243,3 +243,16 @@ describe('更多网站的聊天控件', () => {
     expect(blocker(site('gpt'))).toContain('验证')
   })
 })
+
+it('Gemini 官网故障与聊天内容区分处理', () => {
+  document.body.innerHTML = '<div role="alert">Gemini 开小差了，请稍后再试</div>'
+  expect(blocker(site('gemini'))).toContain('开小差')
+  document.body.innerHTML =
+    '<model-response>Gemini 开小差了</model-response><rich-textarea><div contenteditable="true"></div></rich-textarea>'
+  expect(blocker(site('gemini'))).toBeUndefined()
+})
+it('智谱会话的输入框不依赖动态类名，忽略其他表单', () => {
+  document.body.innerHTML =
+    '<div class="chat-sender"><textarea></textarea></div><textarea placeholder="反馈"></textarea>'
+  expect(editor(site('zhipu'))).toBe(document.querySelector('.chat-sender textarea'))
+})

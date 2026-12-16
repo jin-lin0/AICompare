@@ -1,3 +1,5 @@
+import { shallowRef } from 'vue'
+import { canContinue, connectTab, findTabs, type TabChoice } from './tabs'
 import type { Command, Result, Site } from '../model'
 import { pattern } from '../model'
 
@@ -73,15 +75,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 const home = chrome.tabs.getCurrent()
 // Only allow the workspace itself to host these built-in sites. A compound
 // site policy may contain script nonces and other restrictions. Never replace it.
-const frameHosts = [
-  'chat.deepseek.com',
-  'www.qianwen.com',
-  'gemini.google.com',
-  'grok.com',
-  'claude.ai',
-  'metaso.cn',
-  'chatgpt.com',
-]
+const frameHosts = ['chat.deepseek.com', 'www.qianwen.com', 'metaso.cn']
 let rulesReady: Promise<void> | undefined
 export async function prepareFrame(site: Site) {
   if (!frameHosts.includes(new URL(site.url).hostname)) return
@@ -176,10 +170,62 @@ export async function pair(site: Site, frame: HTMLIFrameElement): Promise<Endpoi
   })
 }
 
+// A comparison and its fusion pane must never write into the same document.
+const boundTabs = new Set<number>()
 export class BrowserLink {
   private end?: Endpoint
   private closed = false
-  private fallback?: number
+  private readonly selection = shallowRef<TabChoice>()
+  private owned = false
+  private lostTab = false
+  get tab() {
+    return this.selection.value
+  }
+  private get fallback() {
+    return this.tab?.id
+  }
+  private readonly removed = (id: number) => {
+    if (this.fallback !== id) return
+    this.owned = false
+    this.unbind()
+    this.lostTab = true
+  }
+  private unbind() {
+    const tabId = this.fallback
+    if (!tabId) return
+    chrome.tabs.onRemoved.removeListener(this.removed)
+    boundTabs.delete(tabId)
+    if (this.owned) void chrome.runtime.sendMessage({ kind: 'compare:release', tabId })
+    if (this.end?.tabId === tabId) this.end = undefined
+    this.selection.value = undefined
+    this.owned = false
+  }
+  private bind(tab: TabChoice, owned: boolean) {
+    this.unbind()
+    boundTabs.add(tab.id)
+    this.owned = owned
+    this.lostTab = false
+    this.selection.value = tab
+    this.end = { tabId: tab.id }
+    chrome.tabs.onRemoved.addListener(this.removed)
+  }
+  async availableTabs() {
+    return (await findTabs(this.site)).filter((t) => !boundTabs.has(t.id) || t.id === this.fallback)
+  }
+  async useExisting(tab: TabChoice) {
+    const current = await connectTab(this.site, tab)
+    if (this.closed) return
+    if (current.id !== this.fallback && boundTabs.has(current.id)) throw Error('标签页已在使用中')
+    this.bind(current, false)
+  }
+  async reconnect() {
+    const tab = this.tab
+    if (tab?.path) await this.useExisting(tab)
+    else {
+      await this.openTab()
+      await this.request('refresh')
+    }
+  }
   constructor(readonly site: Site) {}
   attach(endpoint: Endpoint) {
     this.end = endpoint
@@ -203,22 +249,26 @@ export class BrowserLink {
 
   async openTab(active = false) {
     if (this.closed) throw Error('对话已关闭')
-    if (this.fallback) {
-      const existing = await chrome.tabs.get(this.fallback).catch(() => undefined)
-      if (
-        existing &&
-        (!existing.url || new URL(existing.url).origin === new URL(this.site.url).origin)
-      ) {
-        if (active) {
-          // Hand the tab over to the user. Resetting this pane must not close a manual draft.
-          await chrome.runtime.sendMessage({ kind: 'compare:keep', tabId: existing.id })
-          await chrome.windows.update(existing.windowId, { focused: true })
-          await chrome.tabs.update(this.fallback, { active: true })
-        }
-        return
+    if (this.lostTab && !active) throw Error('标签页已关闭，请重新连接')
+    const selected = this.tab
+    if (selected) {
+      const existing = await chrome.tabs.get(selected.id).catch(() => undefined)
+      if (this.closed || this.tab !== selected) throw Error('标签页已关闭，请重新连接')
+      const url = existing?.pendingUrl || existing?.url
+      if (!existing || !url || new URL(url).origin !== new URL(this.site.url).origin) {
+        this.removed(selected.id)
+        throw Error('标签页已变更，请重新连接')
       }
-      this.end = undefined
-      this.fallback = undefined
+      if (active) {
+        // Hand the tab over to the user. Resetting this pane must not close a manual draft.
+        if (this.owned) {
+          await chrome.runtime.sendMessage({ kind: 'compare:keep', tabId: selected.id })
+          this.owned = false
+        }
+        await chrome.windows.update(existing.windowId, { focused: true })
+        await chrome.tabs.update(selected.id, { active: true })
+      }
+      return
     }
     const owner = await chrome.tabs.getCurrent()
     const tab = await chrome.tabs.create({
@@ -232,8 +282,7 @@ export class BrowserLink {
       await chrome.tabs.remove(tab.id)
       return
     }
-    this.fallback = tab.id
-    this.end = { tabId: tab.id }
+    this.bind({ id: tab.id, title: this.site.name, path: '' }, !active)
     if (active) return
     await chrome.runtime.sendMessage({
       kind: 'compare:owned',
@@ -254,12 +303,23 @@ export class BrowserLink {
     if (!this.end || this.closed) throw new Error('网页未连接')
     const { tabId, documentId } = this.end
     const cmd: Command = { kind: 'compare', site: { ...this.site }, action, id, text }
+    if (!documentId && action === 'send' && this.tab?.path) cmd.path = this.tab.path
     const result: Result | undefined = await chrome.tabs
       .sendMessage(tabId, cmd, documentId ? { documentId } : { frameId: 0 })
       .catch(() => {
         throw Error('网页连接中断，请刷新或打开官网')
       })
     if (!result || result.error) throw new Error(result?.error || '网站未响应')
+    // New chats can acquire a conversation path on the first reply.
+    if (action === 'read' && result.url && this.tab?.path && this.tab.id === tabId) {
+      const url = new URL(result.url)
+      if (
+        url.origin !== new URL(this.site.url).origin ||
+        !canContinue(this.site, this.tab.path, url.pathname)
+      )
+        throw Error('会话已切换，请重新选择标签页')
+      if (url.pathname !== this.tab.path) this.selection.value = { ...this.tab, path: url.pathname }
+    }
     return result
   }
   async waitReady() {
@@ -273,12 +333,11 @@ export class BrowserLink {
         throw Error('请先登录' + this.site.name)
       await sleep(250)
     }
-    throw Error(connected ? '请先登录或检查官网输入框' : '网页未连接，请打开官网检查')
+    throw Error(connected ? '未找到官网输入框' : '网页未连接，请打开官网检查')
   }
   dispose() {
     this.closed = true
-    if (this.fallback)
-      void chrome.runtime.sendMessage({ kind: 'compare:release', tabId: this.fallback })
+    this.unbind()
     this.end = undefined
   }
 }

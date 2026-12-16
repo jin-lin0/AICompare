@@ -1,5 +1,6 @@
 import { markRaw, reactive, type Raw } from 'vue'
 import { BrowserLink, register, pair, requestAccess, prepareFrame } from './browser/link'
+import { canAutoConnect, supportsTabs, type TabChoice } from './browser/tabs'
 import type { Site, Exchange } from './model'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -25,6 +26,12 @@ export class Pane {
   frameError = ''
   frameSetupFailed = false
   tabMode = false
+  tabs: TabChoice[] = []
+  needsChoice = false
+  connecting = false
+  get tabOnly() {
+    return supportsTabs(this.site)
+  }
   inProgress = false
   deadline?: number
   constructor(
@@ -47,15 +54,44 @@ export class Pane {
     try {
       await register(this.site)
       if (this.session !== session) return
-      // Zhipu's sign-in flow needs a top-level browsing context. The original
-      // card can still be selected explicitly after signing in.
-      if (this.site.id === 'zhipu') this.useTab()
-      else if (embed) await this.embed()
+      if (this.tabOnly) {
+        if (!this.fusion && session === 0 && !this.link.hasTab) {
+          try {
+            await this.listTabs()
+            if (session !== this.session) return
+            if (this.tabs.length === 1 && canAutoConnect(this.site, this.tabs[0]))
+              await this.link.useExisting(this.tabs[0])
+            else this.needsChoice = this.tabs.length > 1
+          } catch {
+            if (session !== this.session) return
+            this.needsChoice = true
+          }
+        }
+        if (session === this.session) this.useTab()
+      } else if (embed) await this.embed()
       else this.reader()
     } catch (error) {
       if (session !== this.session) return
       this.mode = 'blocked'
       this.status = message(error)
+    }
+  }
+  async listTabs() {
+    const link = this.link
+    const tabs = await link.availableTabs()
+    if (this.link === link) this.tabs = tabs
+  }
+  async chooseTab(tab: TabChoice) {
+    if (this.inProgress || this.connecting) throw Error('请稍后再试')
+    const link = this.link
+    this.connecting = true
+    try {
+      await link.useExisting(tab)
+      if (this.link !== link) return
+      this.needsChoice = false
+      this.useTab()
+    } finally {
+      if (this.link === link) this.connecting = false
     }
   }
   async authorize(embed = this.native) {
@@ -65,6 +101,7 @@ export class Pane {
   async embed(): Promise<void> {
     if (this.mode === 'framed') return
     if (this.mode === 'blocked') return this.authorize(true)
+    if (this.tabOnly) return this.useTab()
     if (this.mode === 'reader' && this.inProgress) throw Error('请先停止等待')
     const link = this.link
     this.mode = 'preparing'
@@ -89,14 +126,11 @@ export class Pane {
   async login() {
     if (this.inProgress) throw Error('请先停止等待')
     await this.link.openTab(true)
+    this.needsChoice = false
     this.useTab()
   }
   fallback(reason: string) {
-    if (
-      ['qwen', 'gemini', 'grok', 'gpt', 'claude', 'metaso', 'wenxin', 'zhipu'].includes(
-        this.site.id,
-      )
-    ) {
+    if (this.tabOnly || ['qwen', 'metaso', 'wenxin'].includes(this.site.id)) {
       this.useTab()
     } else this.reader(reason)
   }
@@ -156,8 +190,10 @@ export class Pane {
     } else if (ping?.url && /\/(sign_in|login|signin)\b/.test(ping.url)) this.status = '需登录'
   }
   async open() {
-    if (this.mode === 'reader') await this.link.openTab(true)
-    else await this.link.focus()
+    if (this.mode === 'reader') {
+      await this.link.openTab(true)
+      this.needsChoice = false
+    } else await this.link.focus()
   }
   async refresh() {
     if (this.inProgress) throw Error('请等待当前回答完成')
@@ -167,8 +203,9 @@ export class Pane {
     } else if (this.frameUrl && !this.link.hasTab) {
       await this.embed()
     } else if (this.link.hasTab) {
-      await this.link.openTab()
-      await this.link.request('refresh')
+      await this.link.reconnect()
+    } else if (this.needsChoice) {
+      await this.listTabs()
     } else {
       await this.link.openTab(false)
     }
@@ -178,6 +215,9 @@ export class Pane {
     this.native = native
     this.messages = []
     this.tabMode = false
+    this.tabs = []
+    this.needsChoice = false
+    this.connecting = false
     this.frameUrl = ''
     this.frameError = ''
     this.lastPrompt = ''
@@ -212,6 +252,7 @@ export class Pane {
       const started = Date.now()
       while (
         this.mode === 'preparing' ||
+        this.connecting ||
         (this.mode === 'framed' && (!this.link.connected || this.status === '连接中'))
       ) {
         if (Date.now() - started > 22000) throw Error('网站加载超时')
@@ -220,6 +261,7 @@ export class Pane {
       }
       if (this.session !== session) return
       if (this.mode === 'blocked') throw Error('请先授权')
+      if (this.needsChoice) throw Error('请先选择官网标签页')
       if (this.mode === 'reader') await this.link.openTab()
       if (this.session !== session) return
       await this.link.waitReady()

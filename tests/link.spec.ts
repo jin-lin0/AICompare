@@ -47,3 +47,102 @@ it('用扩展消息连接指定分栏，只接受同一标签页、同一网站�
   expect(postMessage).not.toHaveBeenCalled()
   expect(sendMessage).toHaveBeenCalledTimes(1)
 })
+
+function tabsFixture() {
+  const url = 'https://chatglm.cn/chat/general/a'
+  const current = { id: 8, title: '普通会话', incognito: false, url }
+  const query = vi
+    .fn()
+    .mockResolvedValue([
+      current,
+      { ...current, id: 9, incognito: true },
+      { ...current, id: 10, discarded: true },
+      { ...current, id: 11, pendingUrl: 'https://other.example/' },
+      { ...current, id: 12, url: 'https://chatglm.cn/account' },
+      { ...current, id: 13, url: 'https://other.example/' },
+      { ...current, id: 14 },
+    ])
+  const executeScript = vi.fn().mockResolvedValue([])
+  const sendMessage = vi.fn().mockResolvedValue({ url })
+  const worker = vi.fn()
+  const onRemoved = { addListener: vi.fn(), removeListener: vi.fn() }
+  vi.stubGlobal('chrome', {
+    runtime: { id: 'ext', onMessage: { addListener: vi.fn() }, sendMessage: worker },
+    scripting: { executeScript },
+    storage: { session: { get: async () => ({ 'helper-14': { owner: 35 } }) } },
+    tabs: {
+      query,
+      getCurrent: async () => ({ id: 42, incognito: false }),
+      get: async () => current,
+      onRemoved,
+      sendMessage,
+    },
+  })
+  return {
+    query,
+    executeScript,
+    sendMessage,
+    worker,
+    onRemoved,
+    site: builtin.find((s) => s.id === 'zhipu')!,
+  }
+}
+
+it('仅连接同一浏览模式下的官网聊天页，按需补装脚本，不刷新或关闭已有标签页', async () => {
+  const { site, query, executeScript, sendMessage, worker, onRemoved } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const link = new BrowserLink(site)
+  const list = await link.availableTabs()
+  expect(query).toHaveBeenCalledWith({ url: 'https://chatglm.cn/*', windowType: 'normal' })
+  expect(list).toEqual([{ id: 8, title: '普通会话', path: '/chat/general/a' }])
+  sendMessage.mockRejectedValueOnce(new Error('no receiving end'))
+  await link.useExisting(list[0])
+  expect(executeScript).toHaveBeenCalledWith({
+    target: { tabId: 8, frameIds: [0] },
+    files: ['bridge.js'],
+  })
+  await link.reconnect()
+  expect(executeScript).toHaveBeenCalledTimes(1)
+  expect(
+    sendMessage.mock.calls.every(
+      ([id, msg, target]) => id === 8 && msg.action === 'location' && target.frameId === 0,
+    ),
+  ).toBe(true)
+  const other = new BrowserLink(site)
+  expect(await other.availableTabs()).toEqual([])
+  link.dispose()
+  expect(worker).not.toHaveBeenCalled()
+  expect(onRemoved.removeListener).toHaveBeenCalled()
+  expect(await other.availableTabs()).toEqual(list)
+})
+
+it('打开页面后切换地址，不能继续连接或读取其他会话', async () => {
+  const { site, query, sendMessage } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const link = new BrowserLink(site)
+  const [tab] = await link.availableTabs()
+  query.mockResolvedValueOnce([])
+  await expect(link.useExisting(tab)).rejects.toThrow('已变更')
+  expect(sendMessage).not.toHaveBeenCalled()
+  await link.useExisting(tab)
+  await link.request('send', 'turn', 'test')
+  expect(sendMessage).toHaveBeenLastCalledWith(8, expect.objectContaining({ path: tab.path }), {
+    frameId: 0,
+  })
+  sendMessage.mockResolvedValueOnce({
+    url: 'https://chatglm.cn/chat/general/b',
+    text: 'another chat',
+  })
+  await expect(link.request('read', 'turn')).rejects.toThrow('会话已切换')
+  link.dispose()
+})
+
+it('用户关闭已连接的官网后，不静默另开新会话', async () => {
+  const { site, onRemoved } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const link = new BrowserLink(site)
+  await link.useExisting((await link.availableTabs())[0])
+  onRemoved.addListener.mock.calls[0][0](8)
+  expect(link.hasTab).toBe(false)
+  await expect(link.openTab()).rejects.toThrow('标签页已关闭')
+})

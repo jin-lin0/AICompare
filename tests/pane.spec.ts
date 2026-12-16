@@ -13,6 +13,9 @@ vi.mock('../src/browser/link', () => ({
     frameAlive = vi.fn().mockResolvedValue(false)
     attach = vi.fn()
     openTab = vi.fn()
+    dispose = vi.fn()
+    availableTabs = vi.fn().mockResolvedValue([])
+    useExisting = vi.fn()
   },
   pair: vi.fn(),
   register: vi.fn(),
@@ -132,4 +135,56 @@ describe('官网标签页', () => {
       expect(p.link.openTab).not.toHaveBeenCalled()
     },
   )
+})
+
+describe('受限网站的会话选择', () => {
+  const zhipu = builtin.find((s) => s.id === 'zhipu')!
+  const first = { id: 10, title: '会话 A', path: '/chat/general/a' }
+  const second = { id: 11, title: '会话 B', path: '/chat/general/b' }
+
+  it.each(['gemini', 'gpt', 'claude', 'grok', 'zhipu'])(
+    '%s 开启默认内嵌或显式切换时均不创建 iframe',
+    async (id) => {
+      const p = new Pane(
+        builtin.find((s) => s.id === id)!,
+        true,
+        false,
+      )
+      await p.init()
+      await p.embed()
+      expect(p.mode).toBe('reader')
+      expect(p.tabMode).toBe(true)
+      expect(p.frameUrl).toBe('')
+      expect(p.link.openTab).not.toHaveBeenCalled()
+    },
+  )
+
+  it('只有一个智谱会话时原地连接，新建和融合不沿用原会话', async () => {
+    const p = new Pane(zhipu, true, false)
+    vi.mocked(p.link.availableTabs).mockResolvedValue([first])
+    await p.init()
+    expect(p.link.useExisting).toHaveBeenCalledWith(first)
+    p.reset()
+    await Promise.resolve()
+    expect(p.link.availableTabs).not.toHaveBeenCalled()
+    const fusion = new Pane(zhipu, true, true)
+    await fusion.init()
+    expect(fusion.link.availableTabs).not.toHaveBeenCalled()
+    expect(fusion.tabMode).toBe(true)
+  })
+
+  it('多个会话不猜测目标，不发送也不另开标签页，选定后才允许重试', async () => {
+    const p = new Pane(zhipu, false, false)
+    vi.mocked(p.link.availableTabs).mockResolvedValue([first, second])
+    await p.init()
+    expect(p.needsChoice).toBe(true)
+    await p.send('round', '测试')
+    expect(p.reply?.error).toContain('选择官网标签页')
+    expect(p.link.openTab).not.toHaveBeenCalled()
+    expect(p.link.request).not.toHaveBeenCalled()
+    await p.chooseTab(second)
+    expect(p.needsChoice).toBe(false)
+    expect(p.link.useExisting).toHaveBeenCalledWith(second)
+    expect(p.link.useExisting).toHaveBeenCalledTimes(1)
+  })
 })

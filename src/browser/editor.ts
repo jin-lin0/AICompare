@@ -66,7 +66,7 @@ const sites: Record<string, Selectors> = {
   },
   zhipu: {
     input:
-      '.chat-sender textarea.el-textarea__inner,.chat-textarea textarea,textarea.scroll-display-none',
+      '.chat-sender textarea,.chat-textarea textarea,textarea.el-textarea__inner[placeholder*="聊"],textarea.scroll-display-none',
     send: '.chat-sender button.send-button, .send-action button[aria-label="发送"],button.send-button',
     answer:
       '.ai-message .markdown-body,.markdown-body,.markdown-container,.answer-content .markdown, .chat-answer .markdown',
@@ -106,6 +106,12 @@ export function doubaoDialogOpen() {
   )
 }
 export function blocker(site: Site) {
+  if (site.id === 'gemini') {
+    const error = find('[role=alert],.error-message,.error-title,main h1,main h2')
+    const text = error?.innerText || (!editor(site) ? document.body?.innerText.slice(0, 300) : '')
+    if (/Gemini\s*开小差了|something went wrong with gemini/i.test(text || ''))
+      return 'Gemini 开小差了，请检查官网'
+  }
   if (site.id === 'doubao' && doubaoDialogOpen()) return '请先处理豆包弹窗'
   if (
     site.id === 'qwen' &&

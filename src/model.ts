@@ -106,6 +106,7 @@ export type Action = 'send' | 'read' | 'ping' | 'location' | 'refresh'
 export interface Command {
   kind: 'compare'
   action: Action
+  path?: string
   site: Site
   id?: string
   text?: string

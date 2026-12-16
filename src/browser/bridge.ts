@@ -47,8 +47,9 @@ async function handle(cmd: Command): Promise<Result> {
       busy: busy(),
     }
   if (cmd.action === 'send') {
+    if (cmd.path && cmd.path !== location.pathname) return { error: '会话已切换，请重新选择标签页' }
     const input = editor(cmd.site)
-    if (!input || !cmd.id || !cmd.text) return { error: '请先登录或检查输入框' }
+    if (!input || !cmd.id || !cmd.text) return { error: '未找到官网输入框' }
     if (sending || pending?.id === cmd.id) return { error: '已提交本次问题' }
     sending = true
     try {
@@ -76,26 +77,31 @@ async function handle(cmd: Command): Promise<Result> {
     )
       return { error: '官网未提交，请检查输入框' }
   }
-  return { text: changed ? current.text : '', busy: generating }
+  return { text: changed ? current.text : '', busy: generating, url: location.href }
 }
 type Probe = { kind: 'compare:probe'; panel: string; key: string }
-chrome.runtime.onMessage.addListener((command: Command | Probe, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || sender.origin !== parentOrigin) return
-  if (command.kind === 'compare:probe') {
-    if (
-      window !== window.top &&
-      window.parent === window.top &&
-      command.panel &&
-      window.name === command.panel
-    ) {
-      paired(command.key)
-      respond(true)
+// Registration can race an in-place connection to an already open tab.
+const isolated = globalThis as typeof globalThis & { aiCompareListening?: boolean }
+if (!isolated.aiCompareListening) {
+  isolated.aiCompareListening = true
+  chrome.runtime.onMessage.addListener((command: Command | Probe, sender, respond) => {
+    if (sender.id !== chrome.runtime.id || sender.origin !== parentOrigin) return
+    if (command.kind === 'compare:probe') {
+      if (
+        window !== window.top &&
+        window.parent === window.top &&
+        command.panel &&
+        window.name === command.panel
+      ) {
+        paired(command.key)
+        respond(true)
+      }
+      return
     }
-    return
-  }
-  if (command.kind !== 'compare') return
-  handle(command)
-    .then(respond)
-    .catch((error) => respond({ error: error.message || '网页操作失败' }))
-  return true
-})
+    if (command.kind !== 'compare') return
+    handle(command)
+      .then(respond)
+      .catch((error) => respond({ error: error.message || '网页操作失败' }))
+    return true
+  })
+}

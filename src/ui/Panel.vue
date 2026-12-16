@@ -74,19 +74,39 @@ watch(
   },
 )
 const answer = computed(() => props.pane.reply)
-const info = computed(
-  () =>
-    props.pane.status ||
-    (props.pane.inProgress
-      ? answer.value?.text
-        ? '生成中'
-        : '等待回答'
-      : answer.value?.stage === 'done'
-        ? '已完成'
-        : props.pane.tabMode
-          ? '官网标签页'
-          : ''),
-)
+const tabIssue = ref('')
+async function checkTab() {
+  const { pane } = props
+  const tab = pane.link.tab
+  if (!pane.tabOnly || !tab || pane.inProgress) {
+    tabIssue.value = ''
+    return
+  }
+  const result = await pane.link.request('ping').catch(() => undefined)
+  if (tab !== pane.link.tab || pane.inProgress) return
+  tabIssue.value = result?.blocked || ''
+}
+watch(() => props.pane.link.tab, checkTab, { immediate: true })
+onMounted(() => window.addEventListener('focus', checkTab))
+onBeforeUnmount(() => window.removeEventListener('focus', checkTab))
+const info = computed(() => {
+  const { pane } = props
+  if (pane.status) return pane.status
+  if (pane.inProgress) return answer.value?.text ? '生成中' : '等待回答'
+  if (answer.value?.stage === 'done') return '已完成'
+  if (tabIssue.value.includes('验证')) return '需验证'
+  if (tabIssue.value.includes('登录')) return '需登录'
+  if (tabIssue.value) return '官网异常'
+  if (!pane.tabMode) return ''
+  if (pane.needsChoice) return '待选择'
+  return pane.link.tab ? '已连接' : '官网标签页'
+})
+const openLabel = computed(() => {
+  if (info.value === '需验证') return '打开官网验证'
+  if (info.value === '需登录') return '打开官网登录'
+  if (props.pane.link.tab) return '查看官网标签页'
+  return props.pane.needsChoice ? '打开新标签页' : '打开官网标签页'
+})
 async function run(action: () => Promise<unknown>) {
   try {
     await action()
@@ -199,7 +219,40 @@ function scroll() {
         >
           <PhArrowClockwise />
         </button>
-        <div class="view-toggle" role="group" aria-label="显示模式">
+        <template v-if="pane.tabOnly">
+          <Menu
+            v-if="!pane.fusion && pane.tabMode"
+            class="icon"
+            title="选择官网标签页"
+            :disabled="pane.inProgress || pane.connecting"
+            @click="run(() => pane.listTabs())"
+          >
+            <template #button><PhBrowser /></template>
+            <button
+              v-for="(tab, index) in pane.tabs"
+              :key="tab.id"
+              :title="tab.title"
+              @click="run(() => pane.chooseTab(tab))"
+            >
+              <PhCheckCircle v-if="tab.id === pane.link.tab?.id" weight="fill" />
+              <span v-else>{{ index + 1 }}</span>
+              <span class="truncate">{{ tab.title }}</span>
+            </button>
+            <button v-if="!pane.tabs.length" disabled>暂无可连接的标签页</button>
+            <hr />
+            <button @click="emit('reset')"><PhNotePencil />新建会话</button>
+          </Menu>
+          <button
+            v-if="pane.tabMode"
+            class="icon"
+            :title="openLabel"
+            :disabled="pane.connecting || (pane.inProgress && !pane.link.hasTab)"
+            @click="run(() => pane.open())"
+          >
+            <PhArrowSquareOut />
+          </button>
+        </template>
+        <div v-else class="view-toggle" role="group" aria-label="显示模式">
           <button
             title="内嵌官网"
             :aria-pressed="showFrame"
@@ -221,8 +274,14 @@ function scroll() {
           <button :disabled="pane.inProgress" @click="run(() => pane.refresh())">
             <PhArrowClockwise />刷新
           </button>
-          <button @click="run(() => pane.open())"><PhArrowSquareOut />在新标签页打开</button>
-          <button v-if="!pane.tabMode" :disabled="pane.inProgress" @click="run(() => pane.login())">
+          <button v-if="!pane.tabOnly" @click="run(() => pane.open())">
+            <PhArrowSquareOut />在新标签页打开
+          </button>
+          <button
+            v-if="!pane.tabMode && !pane.tabOnly"
+            :disabled="pane.inProgress"
+            @click="run(() => pane.login())"
+          >
             <PhBrowser />使用官网标签页登录
           </button>
           <template v-if="count > 1 && !full">
@@ -293,8 +352,29 @@ function scroll() {
       <div v-else-if="!showFrame" class="empty">
         <SiteIcon :id="pane.site.id" />
         <h2>{{ pane.site.name }}</h2>
-        <button v-if="pane.tabMode" class="soft" @click="run(() => pane.open())">
-          <PhArrowSquareOut />{{ pane.status === '需验证' ? '打开官网验证' : '打开官网登录' }}
+        <div v-if="pane.needsChoice" class="tab-choices">
+          <strong>选择官网标签页</strong>
+          <button
+            v-for="(tab, index) in pane.tabs"
+            :key="tab.id"
+            :title="tab.title"
+            :disabled="pane.connecting"
+            @click="run(() => pane.chooseTab(tab))"
+          >
+            {{ index + 1 }}<span class="truncate">{{ tab.title }}</span>
+          </button>
+        </div>
+        <span v-if="tabIssue" class="truncate tab-title">{{ tabIssue }}</span>
+        <span v-else-if="pane.tabOnly && pane.link.tab?.path" class="truncate tab-title">{{
+          pane.link.tab.title
+        }}</span>
+        <button
+          v-if="pane.tabMode"
+          class="soft"
+          :disabled="pane.connecting"
+          @click="run(() => pane.open())"
+        >
+          <PhArrowSquareOut />{{ openLabel }}
         </button>
         <button v-else-if="!pane.frameError" class="ghost" @click="run(showOriginal)">
           <PhBrowser />显示官网

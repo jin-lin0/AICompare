@@ -405,6 +405,22 @@ iframe {
   height: 32px;
   padding: 0 14px;
 }
+.tab-title {
+  max-width: 85%;
+  color: var(--muted);
+}
+.tab-choices {
+  display: grid;
+  gap: 6px;
+  width: min(85%, 260px);
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 40%;
+  overflow-y: auto;
+  text-align: center;
+}
+.tab-choices button {
+  justify-content: flex-start;
+}
 .empty button svg {
   width: 15px;
 }

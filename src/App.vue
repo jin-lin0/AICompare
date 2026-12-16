@@ -159,7 +159,8 @@ function options(patch: Partial<Preferences>) {
   if (patch.embedByDefault) {
     // Keep open conversations and drafts in their current browser context.
     for (const pane of panels.value) {
-      if (pane.mode === 'reader' && !pane.messages.length && !pane.link.hasTab) pane.reset(true)
+      if (!pane.tabOnly && pane.mode === 'reader' && !pane.messages.length && !pane.link.hasTab)
+        pane.reset(true)
     }
   }
 }
@@ -300,6 +301,11 @@ async function send() {
   if (!allowSend.value) return
   const recipients = selected.value
   if (!recipients.length) return
+  const pending = recipients.find((p) => p.needsChoice && !p.connecting)
+  if (pending) {
+    document.getElementById(pending.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return toast('请先选择' + pending.name + '的官网标签页')
+  }
   const round = {
     id: crypto.randomUUID(),
     question: question.value.trim(),
