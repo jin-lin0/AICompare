@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "并问 · AI Compare",
+  "description": "同步向多个 AI 网站提问，并排阅读回答，选一个网站融合本轮结果。",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "action": { "default_title": "打开并问" },
+  "icons": { "128": "icon.png" },
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["https://chat.deepseek.com/*", "https://www.doubao.com/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https:; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  }
+}

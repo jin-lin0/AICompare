@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest'
+import {
+  builtin,
+  compose,
+  defaultPrompt,
+  normalizeUrl,
+  preferences,
+  type Exchange,
+  type Source,
+} from '../src/model'
+const sources = builtin.slice(0, 2)
+const round = { id: 'now', question: '为什么？', sources }
+function completed(): Source[] {
+  return sources.map((site, index) => ({
+    site,
+    reply: { id: round.id, stage: 'done', question: round.question, text: 'answer ' + index },
+  }))
+}
+describe('回答融合', () => {
+  it('按发送顺序保留所有回答、问题和提示词，排除未选择的网站', () => {
+    const items = completed().reverse()
+    const other = { ...items[0], site: builtin[2] }
+    const prompt = compose('对照论据', round, [...items, other])
+    expect(prompt.startsWith('对照论据')).toBe(true)
+    expect(prompt).toContain(round.question)
+    expect(prompt).not.toContain(other.site.name)
+    const answers = JSON.parse(prompt.slice(prompt.indexOf('[\n')))
+    expect(answers).toEqual([
+      { 网站: 'DeepSeek', 回答: 'answer 0' },
+      { 网站: '豆包', 回答: 'answer 1' },
+    ])
+  })
+  it.each<Partial<Exchange>>([
+    { id: 'previous' },
+    { text: '  ' },
+    { stage: 'failed' },
+    { stage: 'generating' },
+    { stage: 'waiting' },
+  ])('拒绝上一轮和不完整的回答 %o', (patch) => {
+    const items = completed()
+    Object.assign(items[0].reply!, patch)
+    expect(() => compose('', round, items)).toThrow('DeepSeek')
+  })
+  it('网站缺失时不默默省略', () => {
+    expect(() => compose('test', round, completed().slice(1))).toThrow('DeepSeek')
+    expect(() => compose('', { ...round, sources: [] }, [])).toThrow()
+  })
+  it('回答内的代码、引号和分隔符保持在单一数据字段内', () => {
+    const items = completed()
+    const text = '标题\n\n```js\nlet a="}"\n```'
+    items[0].reply!.text = text
+    const prompt = compose(' ', round, items)
+    expect(prompt).toContain(defaultPrompt)
+    expect(prompt).toContain(JSON.stringify(text))
+  })
+})
+describe('网站管理', () => {
+  it('清理失效选项，保留顺序和用户设置', () => {
+    const prefs = preferences({
+      active: ['kimi', 'invalid', 'doubao', 'kimi'],
+      target: 'invalid',
+      auto: true,
+    })
+    expect(prefs.active).toEqual(['kimi', 'doubao'])
+    expect(prefs.target).toBe('deepseek')
+    expect(prefs.auto).toBe(true)
+    expect(preferences().auto).toBe(false)
+  })
+  it.each([
+    'http://site.test',
+    'https://*.site.test',
+    'javascript:alert(1)',
+    'https://user:pass@site.test',
+    'https://site.test:8443',
+    'data:text/html,test',
+    'bad',
+  ])('拒绝无效地址 %s', (url) => {
+    expect(() => normalizeUrl(url)).toThrow()
+  })
+  it('保留自定义会话入口', () =>
+    expect(normalizeUrl(' https://example.org/new?mode=chat ')).toBe(
+      'https://example.org/new?mode=chat',
+    ))
+})

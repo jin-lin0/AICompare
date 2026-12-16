@@ -1,0 +1,172 @@
+import type { Command, Result, Site } from '../model'
+import { pattern } from '../model'
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export function access(site: Site) {
+  return chrome.permissions.contains({ origins: [pattern(site)] })
+}
+export async function requestAccess(site: Site) {
+  if (!(await chrome.permissions.request({ origins: [pattern(site)] })))
+    throw new Error('需要允许访问 ' + site.name)
+  await register(site)
+}
+export async function revoke(site: Site) {
+  if (['chat.deepseek.com', 'www.doubao.com'].includes(new URL(site.url).hostname)) return
+  const id = scriptId(site)
+  if ((await chrome.scripting.getRegisteredContentScripts({ ids: [id] })).length)
+    await chrome.scripting.unregisterContentScripts({ ids: [id] })
+  await chrome.permissions.remove({ origins: [pattern(site)] })
+}
+const scriptId = (site: Site) => 'web-' + new URL(site.url).hostname
+const registrations = new Map<string, Promise<void>>()
+export async function register(site: Site) {
+  const id = scriptId(site)
+  if (!registrations.has(id)) {
+    registrations.set(
+      id,
+      (async () => {
+        if (!(await access(site))) throw new Error('请授权访问 ' + site.name)
+        if (!(await chrome.scripting.getRegisteredContentScripts({ ids: [id] })).length) {
+          await chrome.scripting.registerContentScripts([
+            {
+              id,
+              js: ['bridge.js'],
+              matches: [pattern(site)],
+              allFrames: true,
+              runAt: 'document_start',
+              persistAcrossSessions: false,
+            },
+          ])
+        }
+      })().finally(() => registrations.delete(id)),
+    )
+  }
+  await registrations.get(id)
+}
+
+type Endpoint = { tabId: number; documentId?: string }
+const pairs = new Map<string, { tabId: number; origin: string; connect: (end: Endpoint) => void }>()
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (
+    msg?.kind !== 'compare:paired' ||
+    sender.id !== chrome.runtime.id ||
+    !sender.frameId ||
+    !sender.documentId
+  )
+    return
+  const item = pairs.get(msg.key)
+  if (item && item.tabId === sender.tab?.id && item.origin === sender.origin) {
+    item.connect({ tabId: item.tabId, documentId: sender.documentId })
+    pairs.delete(msg.key)
+  }
+})
+const home = chrome.tabs.getCurrent()
+export async function pair(site: Site, frame: Window): Promise<Endpoint | undefined> {
+  const tabId = (await home)?.id
+  if (!tabId) return
+  const origin = new URL(site.url).origin
+  const key = crypto.randomUUID()
+  return new Promise((resolve) => {
+    pairs.set(key, { tabId, origin, connect: resolve })
+    frame.postMessage({ kind: 'compare:pair', key }, origin)
+    setTimeout(() => {
+      pairs.delete(key)
+      resolve(undefined)
+    }, 1800)
+  })
+}
+
+export class BrowserLink {
+  private end?: Endpoint
+  private closed = false
+  private fallback?: number
+  constructor(readonly site: Site) {}
+  attach(endpoint: Endpoint) {
+    this.end = endpoint
+  }
+  get hasTab() {
+    return !!this.fallback
+  }
+  get connected() {
+    return !!this.end
+  }
+
+  async openTab(active = false) {
+    if (this.closed) throw Error('对话已关闭')
+    if (this.fallback) {
+      const existing = await chrome.tabs.get(this.fallback).catch(() => undefined)
+      if (
+        existing &&
+        (!existing.url || new URL(existing.url).origin === new URL(this.site.url).origin)
+      ) {
+        if (active) {
+          await chrome.windows.update(existing.windowId, { focused: true })
+          await chrome.tabs.update(this.fallback, { active: true })
+        }
+        return
+      }
+      this.end = undefined
+      this.fallback = undefined
+    }
+    const owner = await chrome.tabs.getCurrent()
+    const tab = await chrome.tabs.create({
+      url: this.site.url,
+      active,
+      windowId: owner?.windowId,
+      openerTabId: owner?.id,
+    })
+    if (!tab.id) throw Error('无法打开标签页')
+    if (this.closed) {
+      await chrome.tabs.remove(tab.id)
+      return
+    }
+    this.fallback = tab.id
+    this.end = { tabId: tab.id }
+    await chrome.runtime.sendMessage({
+      kind: 'compare:owned',
+      tabId: tab.id,
+      origin: new URL(this.site.url).origin,
+    })
+  }
+  async focus() {
+    if (this.hasTab) return this.openTab(true)
+    const result = await this.request('ping').catch(() => null)
+    const url =
+      result?.url && new URL(result.url).origin === new URL(this.site.url).origin
+        ? result.url
+        : this.site.url
+    await chrome.tabs.create({ url })
+  }
+  async request(action: Command['action'], id?: string, text?: string): Promise<Result> {
+    if (!this.end || this.closed) throw new Error('网页未连接')
+    const { tabId, documentId } = this.end
+    const cmd: Command = { kind: 'compare', site: { ...this.site }, action, id, text }
+    const result: Result | undefined = await chrome.tabs
+      .sendMessage(tabId, cmd, documentId ? { documentId } : { frameId: 0 })
+      .catch(() => {
+        throw Error('网页连接中断，请刷新或打开官网')
+      })
+    if (!result || result.error) throw new Error(result?.error || '网站未响应')
+    return result
+  }
+  async waitReady() {
+    let connected = false,
+      ready = false
+    for (let index = 0; index < 60 && !this.closed; index++) {
+      const ping = await this.request('ping').catch(() => undefined)
+      if (ready && ping?.ready) return
+      ready = !!ping?.ready
+      connected ||= !!ping
+      if (ping?.url && /\/(login|sign_in|signin)(\/|$|\?)/i.test(ping.url)) break
+      await sleep(320)
+    }
+    throw Error(connected ? '请先登录或检查官网输入框' : '网页未连接，请打开官网检查')
+  }
+  dispose() {
+    this.closed = true
+    if (this.fallback)
+      void chrome.runtime.sendMessage({ kind: 'compare:release', tabId: this.fallback })
+    this.end = undefined
+  }
+}

@@ -1,0 +1,184 @@
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import {
+  PhX,
+  PhArrowCounterClockwise,
+  PhPlus,
+  PhTrash,
+  PhPencilSimple,
+  PhGlobe,
+  PhCaretDown,
+} from '@phosphor-icons/vue'
+import { defaultPrompt, normalizeUrl, type Site, type Preferences } from '../model'
+import { message } from '../pane'
+import Menu from './Menu.vue'
+import Choices from './Choices.vue'
+import SiteIcon from './SiteIcon.vue'
+
+const props = defineProps<{
+  prefs: Preferences
+  sites: Site[]
+  page: string
+  target: Site
+  notice: string
+}>()
+const emit = defineEmits<{
+  close: []
+  target: [s: Site]
+  saveSite: [s: Site]
+  remove: [s: Site]
+  savePrompt: [value: string]
+  options: [value: Partial<Preferences>]
+}>()
+const dialog = ref<HTMLDialogElement>()
+const hostname = (url: string) => new URL(url).hostname
+const section = ref(props.page)
+const prompt = ref(props.prefs.prompt)
+const form = ref<Site>({ name: '', id: '', url: '' })
+const error = ref('')
+const pages = [
+  ['general', '通用'],
+  ['fusion', '回答融合'],
+  ['sites', '自定义网站'],
+]
+const navigate = (id: string) => {
+  section.value = id
+  error.value = ''
+}
+const edit = (s?: Site) => {
+  form.value = s ? { ...s } : { name: '', id: '', url: '' }
+  navigate('edit')
+}
+function save() {
+  try {
+    const s = { ...form.value }
+    s.url = normalizeUrl(s.url)
+    s.name = s.name.trim()
+    if (!s.name) throw Error('请填写名称')
+    if (
+      props.sites.some(
+        (item) =>
+          item.id !== s.id &&
+          (s.url === item.url || s.name.toLowerCase() === item.name.toLowerCase()),
+      )
+    )
+      throw Error('名称或网址已存在')
+    for (const selector of [s.input, s.send, s.answer]) {
+      if (!selector) continue
+      try {
+        document.querySelector(selector)
+      } catch {
+        throw Error('请检查 CSS 选择器')
+      }
+    }
+    s.id ||= crypto.randomUUID()
+    emit('saveSite', s)
+  } catch (e) {
+    error.value = e instanceof TypeError ? '请填写完整的 HTTPS 网址' : message(e)
+  }
+}
+onMounted(() => dialog.value?.showModal())
+</script>
+<template>
+  <dialog ref="dialog" @cancel.prevent="emit('close')" @click.self="emit('close')">
+    <div class="modal">
+      <header>
+        <h2>设置</h2>
+        <button class="icon end" title="关闭" @click="emit('close')"><PhX /></button>
+      </header>
+      <p v-if="notice" role="status" class="red">{{ notice }}</p>
+      <nav>
+        <button
+          v-for="[id, label] in pages"
+          :key="id"
+          :class="{ active: section === id || (id === 'sites' && section === 'edit') }"
+          @click="navigate(id!)"
+        >
+          {{ label }}
+        </button>
+      </nav>
+      <div v-if="section === 'general'" class="options">
+        <label
+          >按 Enter 发送<input
+            type="checkbox"
+            role="switch"
+            :checked="prefs.enter"
+            @change="emit('options', { enter: !prefs.enter })"
+        /></label>
+        <label
+          >新会话优先内嵌官网<input
+            type="checkbox"
+            role="switch"
+            :checked="prefs.native"
+            @change="emit('options', { native: !prefs.native })"
+        /></label>
+      </div>
+      <div v-if="section === 'fusion'" class="options">
+        <div class="line">
+          融合网站<Menu class="soft"
+            ><template #button
+              ><SiteIcon :id="target.id" />{{ target.name }}<PhCaretDown
+            /></template>
+            <Choices
+              :sites="sites"
+              :active="target.id"
+              @pick="(s) => emit('target', s)"
+              @add="edit()"
+            />
+          </Menu>
+        </div>
+        <label
+          >回答完成后自动融合<input
+            type="checkbox"
+            role="switch"
+            :checked="prefs.auto"
+            @change="emit('options', { auto: !prefs.auto })"
+        /></label>
+        <div class="line">
+          <label for="prompt">融合提示词</label
+          ><button class="ghost" @click="prompt = defaultPrompt">
+            <PhArrowCounterClockwise />恢复默认
+          </button>
+        </div>
+        <textarea id="prompt" v-model="prompt" rows="6" maxlength="12000"></textarea>
+        <footer>
+          <button
+            class="primary"
+            :disabled="!prompt.trim()"
+            @click="emit('savePrompt', prompt.trim())"
+          >
+            保存提示词
+          </button>
+        </footer>
+      </div>
+      <div v-if="section === 'sites'" class="options">
+        <div v-for="s in prefs.sites" :key="s.id" class="line">
+          <PhGlobe /><strong class="truncate">{{ s.name }}</strong
+          ><span class="truncate">{{ hostname(s.url) }}</span
+          ><button title="编辑网站" class="icon end" @click="edit(s)"><PhPencilSimple /></button
+          ><button title="删除网站" class="icon red" @click="emit('remove', s)"><PhTrash /></button>
+        </div>
+        <button class="soft" @click="edit()"><PhPlus />添加网站</button>
+      </div>
+      <form v-if="section === 'edit'" class="options" @submit.prevent="save">
+        <label class="field"
+          >网站名称<input v-model.trim="form.name" maxlength="24" required
+        /></label>
+        <label class="field"
+          >网址<input type="url" v-model.trim="form.url" placeholder="https://" required
+        /></label>
+        <details>
+          <summary>高级设置 · CSS 选择器</summary>
+          <label class="field">输入框<input v-model.trim="form.input" /></label>
+          <label class="field">发送按钮<input v-model.trim="form.send" /></label>
+          <label class="field">单条 AI 回答<input v-model.trim="form.answer" /></label>
+        </details>
+        <p class="red" v-if="error">{{ error }}</p>
+        <footer>
+          <button type="button" class="ghost" @click="navigate('sites')">取消</button
+          ><button class="primary">{{ form.id ? '保存' : '添加并打开' }}</button>
+        </footer>
+      </form>
+    </div>
+  </dialog>
+</template>
