@@ -1,5 +1,5 @@
 import type { Command, Result, Site } from '../model'
-import { busy, doubaoDialogOpen, editor, snapshot, submit } from './editor'
+import { busy, blocker, editor, snapshot, submit } from './editor'
 
 const root = chrome.runtime.getURL('')
 const parentOrigin = root.slice(0, -1)
@@ -34,12 +34,8 @@ async function handle(cmd: Command): Promise<Result> {
     setTimeout(() => location.reload(), 0)
     return {}
   }
-  if (
-    cmd.site.id === 'doubao' &&
-    (cmd.action === 'ping' || cmd.action === 'send') &&
-    doubaoDialogOpen()
-  ) {
-    const message = '请先处理豆包弹窗'
+  const message = blocker(cmd.site)
+  if (message) {
     return cmd.action === 'ping'
       ? { ready: false, blocked: message, url: location.href }
       : { error: message }

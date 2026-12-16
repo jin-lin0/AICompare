@@ -9,6 +9,9 @@ import {
   PhNotePencil,
   PhCopy,
   PhDotsThree,
+  PhDotsSixVertical,
+  PhArrowUp,
+  PhArrowDown,
   PhX,
   PhSparkle,
   PhBrowser,
@@ -24,10 +27,19 @@ import Menu from './Menu.vue'
 import SiteIcon from './SiteIcon.vue'
 import Choices from './Choices.vue'
 import Answer from './Answer.vue'
-const props = defineProps<{ pane: Pane; sites: Site[]; active: string[]; full: boolean }>()
+const props = defineProps<{
+  pane: Pane
+  sites: Site[]
+  active: string[]
+  full: boolean
+  position: number
+  count: number
+}>()
 const emit = defineEmits<{
   close: []
   full: []
+  drag: [event: PointerEvent]
+  move: [step: number]
   reset: []
   change: [s: Site]
   custom: []
@@ -71,7 +83,9 @@ const info = computed(
         : '等待回答'
       : answer.value?.stage === 'done'
         ? '已完成'
-        : ''),
+        : props.pane.tabMode
+          ? '官网标签页'
+          : ''),
 )
 async function run(action: () => Promise<unknown>) {
   try {
@@ -89,7 +103,7 @@ async function showOriginal() {
 async function copyPrompt() {
   await navigator.clipboard.writeText(props.pane.lastPrompt)
   emit('toast', '问题已复制')
-  if (!showFrame.value) await showOriginal()
+  if (!showFrame.value && !props.pane.tabMode) await showOriginal()
 }
 
 function copy(text: string) {
@@ -124,6 +138,17 @@ function scroll() {
 <template>
   <section class="pane" :class="{ fusion: pane.fusion }" :aria-label="pane.name">
     <header class="bar">
+      <button
+        v-if="count > 1 && !full"
+        class="icon grip"
+        title="拖动排序"
+        aria-label="拖动排序，或用方向键移动"
+        @pointerdown="emit('drag', $event)"
+        @keydown.left.up.prevent="emit('move', -1)"
+        @keydown.right.down.prevent="emit('move', 1)"
+      >
+        <PhDotsSixVertical weight="bold" />
+      </button>
       <Menu
         class="site-button"
         :title="pane.fusion ? '融合网站' : '切换网站'"
@@ -197,6 +222,18 @@ function scroll() {
             <PhArrowClockwise />刷新
           </button>
           <button @click="run(() => pane.open())"><PhArrowSquareOut />在新标签页打开</button>
+          <button v-if="!pane.tabMode" :disabled="pane.inProgress" @click="run(() => pane.login())">
+            <PhBrowser />使用官网标签页登录
+          </button>
+          <template v-if="count > 1 && !full">
+            <hr />
+            <button :disabled="position === 0" @click="emit('move', -1)">
+              <PhArrowUp />向前移动
+            </button>
+            <button :disabled="position === count - 1" @click="emit('move', 1)">
+              <PhArrowDown />向后移动
+            </button>
+          </template>
           <hr />
           <button v-if="pane.lastPrompt" @click="copy(pane.lastPrompt)">
             <PhCopy />{{ pane.fusion ? '复制融合提问' : '复制本轮问题' }}
@@ -256,7 +293,10 @@ function scroll() {
       <div v-else-if="!showFrame" class="empty">
         <SiteIcon :id="pane.site.id" />
         <h2>{{ pane.site.name }}</h2>
-        <button v-if="!pane.frameError" class="ghost" @click="run(showOriginal)">
+        <button v-if="pane.tabMode" class="soft" @click="run(() => pane.open())">
+          <PhArrowSquareOut />{{ pane.status === '需验证' ? '打开官网验证' : '打开官网登录' }}
+        </button>
+        <button v-else-if="!pane.frameError" class="ghost" @click="run(showOriginal)">
           <PhBrowser />显示官网
         </button>
       </div>
@@ -278,7 +318,13 @@ function scroll() {
       <div class="error" v-if="answer?.error">
         <PhWarningCircle /><span>{{ answer.error }}</span>
         <button @click="run(copyPrompt)">
-          <PhCopy />{{ showFrame ? '复制问题' : '复制并显示官网' }}
+          <PhCopy />{{ showFrame || pane.tabMode ? '复制问题' : '复制并显示官网' }}
+        </button>
+        <button
+          v-if="pane.tabMode || /登录|验证|输入框/.test(answer.error)"
+          @click="run(() => pane.login())"
+        >
+          查看官网
         </button>
         <button v-if="!pane.fusion" @click="emit('manual')">补录</button>
         <button v-if="!answer.sent || pane.fusion" @click="emit('retry')">重试</button>

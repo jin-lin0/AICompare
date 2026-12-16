@@ -106,6 +106,13 @@ onMounted(() => dialog.value?.showModal())
             @change="emit('options', { enter: !prefs.enter })"
         /></label>
         <label
+          >为所有网站新建会话前确认<input
+            type="checkbox"
+            role="switch"
+            :checked="prefs.confirmReset"
+            @change="emit('options', { confirmReset: !prefs.confirmReset })"
+        /></label>
+        <label
           >新会话优先内嵌官网<input
             type="checkbox"
             role="switch"

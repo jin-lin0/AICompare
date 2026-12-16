@@ -87,3 +87,17 @@ it('默认优先内嵌，保留用户指定的阅读模式', () => {
   expect(preferences().embedByDefault).toBe(true)
   expect(preferences({ embedByDefault: false }).embedByDefault).toBe(false)
 })
+
+it('统一新建默认不再确认，可以在通用设置中启用', () => {
+  expect(preferences().confirmReset).toBe(false)
+  expect(preferences({ confirmReset: true }).confirmReset).toBe(true)
+})
+
+it('保存网站顺序和融合面板位置', () => {
+  const { active, fusionPosition } = preferences({
+    active: ['zhipu', 'gemini', 'kimi'],
+    fusionPosition: 0,
+  })
+  expect(active).toEqual(['zhipu', 'gemini', 'kimi'])
+  expect(fusionPosition).toBe(0)
+})

@@ -23,10 +23,11 @@ const sites: Record<string, Selectors> = {
       '.segment-assistant .markdown, .segment-assistant .markdown-container, .markdown-container,.segment-content-box .markdown',
   },
   qwen: {
-    input: '#chat-input, .message-input-textarea',
-    send: '.send-btn,[class*="sendButton"]',
+    input:
+      '[data-slate-editor="true"][contenteditable="true"],#chat-input, .message-input-textarea',
+    send: 'button[data-session-switch-target="send-query"],button[aria-label="发送消息"],.send-btn,[class*="sendButton"]',
     answer:
-      '.qk-markdown-complete, .qk-markdown, .qwen-markdown, .tongyi-markdown, .qk-md-root, [class*="answerItem"] [class*="markdown"]',
+      '[data-role="assistant"] .markdown-body, [data-message-role="assistant"] .markdown, .qk-markdown-complete, .qk-markdown, .qwen-markdown, .tongyi-markdown, .qk-md-root, [class*="answerItem"] [class*="markdown"]',
   },
   yuanbao: {
     input: '.ql-editor[contenteditable=true]',
@@ -35,37 +36,46 @@ const sites: Record<string, Selectors> = {
       '.hyc-common-markdown-style, .agent-chat__bubble--ai .hyc-content-md, .hyc-content-md, .hyc-common-markdown',
   },
   gemini: {
-    input: 'rich-textarea [contenteditable=true]',
-    send: 'button.send-button',
-    answer: 'model-response message-content, model-response .markdown',
+    input: 'rich-textarea [contenteditable=true],.ql-editor[role="textbox"][contenteditable=true]',
+    send: 'button.send-button,button[aria-label="发送提示"],button[aria-label="Send message" i],button[data-test-id="send-button"]',
+    answer:
+      'model-response message-content, model-response .markdown, model-response .response-content',
   },
   grok: {
     input:
       '.tiptap[contenteditable=true],.ProseMirror[contenteditable=true],textarea[aria-label*="Grok" i]',
     send: '[data-testid="chat-submit"],button[data-composer-action="send"],button[aria-label="Submit"],button[aria-label="发送提示"]',
-    answer: '.response-content-markdown,.message-bubble:not(.user) .markdown,.markdown-body',
+    answer:
+      '.response-content-markdown,[data-testid="assistant-message"] .markdown,.message-bubble:not(.user) .markdown,.markdown-body',
   },
   claude: {
     input: '[data-testid="chat-input"][contenteditable=true],.ProseMirror[contenteditable=true]',
-    send: '[data-testid="send-message"]',
+    send: '[data-testid="send-message"],button[aria-label="Send message" i],button[aria-label="发送消息"]',
     answer: '[data-testid="assistant-message"],.font-claude-response',
   },
   metaso: {
-    input: '.search-consult-textarea',
+    input: 'textarea.search-consult-textarea,textarea[data-testid^="MetaTextArea"]',
     send: '.send-arrow-button',
-    answer: '[class*="result-responsive-layer"] .markdown-body',
+    answer:
+      '[class*="result-responsive-layer"] .markdown-body, [class*="answer-content"] .markdown-body,[class*="markdown-content"]',
   },
   wenxin: {
     input: '#chat-textarea,.ci-textarea',
-    send: '#ci-submit-button-ai',
+    send: '#ci-submit-button-ai,.ci-submit-button',
     answer: '.cosd-markdown-content,.ai-entry-block.ai-markdown',
   },
-  zhipu: { input: 'textarea.scroll-display-none', answer: '.markdown-body,.markdown-container' },
+  zhipu: {
+    input:
+      '.chat-sender textarea.el-textarea__inner,.chat-textarea textarea,textarea.scroll-display-none',
+    send: '.chat-sender button.send-button, .send-action button[aria-label="发送"],button.send-button',
+    answer:
+      '.ai-message .markdown-body,.markdown-body,.markdown-container,.answer-content .markdown, .chat-answer .markdown',
+  },
   gpt: {
     input:
       '#prompt-textarea[contenteditable=true],textarea#prompt-textarea,.ProseMirror[contenteditable=true]',
-    send: '[data-testid="send-button"],[data-testid="fruitjuice-send-button"],button[aria-label="Send prompt"],button[aria-label="发送提示"]',
-    answer: '[data-message-author-role="assistant"] .markdown',
+    send: '#composer-submit-button[data-testid="send-button"],[data-testid="send-button"],[data-testid="fruitjuice-send-button"],button[aria-label="Send prompt"],button[aria-label="发送提示"]',
+    answer: '[data-message-author-role="assistant"] .markdown,[data-turn="assistant"] .markdown',
   },
 }
 
@@ -95,6 +105,29 @@ export function doubaoDialogOpen() {
     )
   )
 }
+export function blocker(site: Site) {
+  if (site.id === 'doubao' && doubaoDialogOpen()) return '请先处理豆包弹窗'
+  if (
+    site.id === 'qwen' &&
+    find('[role="dialog"],[aria-modal=true]') &&
+    document.querySelector('[aria-hidden=true] [data-slate-editor=true]')
+  )
+    return '请先处理千问弹窗'
+  if (
+    ['claude', 'gpt', 'grok'].includes(site.id) &&
+    (document.querySelector('#challenge-running,#challenge-form,#challenge-stage') ||
+      /just a moment|正在进行安全验证|请稍候|checking your browser/i.test(document.title))
+  )
+    return '请在官网完成验证'
+  if (['zhipu', 'wenxin', 'metaso', 'claude', 'gpt', 'gemini', 'qwen', 'grok'].includes(site.id)) {
+    const dialog = find('[role=dialog],dialog[open],[aria-modal=true],.login-dialog,.login-modal')
+    if (
+      dialog &&
+      /扫码登录|登录后|登录以|登录或注册|手机号登录|sign in to|log in to/i.test(dialog.innerText)
+    )
+      return '请先登录' + site.name
+  }
+}
 export function editor(site: Site) {
   // Doubao swaps its placeholder textarea for a rich editor on focus.
   // Don't fall through to an unrelated search/feedback field during the swap.
@@ -108,13 +141,22 @@ export function editor(site: Site) {
     if (field && !field.matches('[readonly],[disabled],[aria-disabled=true]')) return field
     return
   }
-  const rich = ['gpt', 'grok'].includes(site.id)
-    ? '.tiptap[contenteditable=true],.ProseMirror[contenteditable=true]'
-    : undefined
+  if (
+    ['qwen', 'gemini', 'gpt', 'grok', 'claude', 'wenxin', 'zhipu', 'metaso'].includes(site.id) &&
+    !site.input
+  ) {
+    const field = find(sites[site.id].input)
+    if (
+      field &&
+      !field.matches('[readonly],[disabled],[aria-disabled=true]') &&
+      (field.isContentEditable || field instanceof HTMLTextAreaElement)
+    )
+      return field
+    return
+  }
   const el = site.input
     ? find(site.input)
     : find(
-        rich,
         sites[site.id]?.input,
         'textarea[placeholder]:not([disabled]), [contenteditable="true"][role="textbox"], .ProseMirror[contenteditable="true"]',
         'main textarea,main [contenteditable="true"],textarea,[contenteditable="true"]',
@@ -147,11 +189,21 @@ export function busy() {
   )
 }
 function value(node: HTMLElement) {
+  if (node.matches('[data-slate-editor=true]') && node.querySelector('[data-slate-node]')) {
+    return Array.from(node.querySelectorAll('[data-slate-string]'), (part) => part.textContent)
+      .join('')
+      .trim()
+  }
   return (
     node instanceof HTMLTextAreaElement ? node.value : node.innerText || node.textContent || ''
   )
     .trim()
     .replaceAll('\u200b', '')
+}
+function enabled(button: HTMLElement) {
+  return !button.matches(
+    '[disabled],[aria-disabled=true],[data-disabled]:not([data-disabled=false]),.send-button--disabled,[data-testid=stop-button],[data-composer-action=stop]',
+  )
 }
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -250,7 +302,7 @@ async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
     // finished switching from voice/stop mode, even with the text present.
     if (now - verified < (field instanceof HTMLTextAreaElement ? 460 : 160)) continue
     const button = sendButton(site, field)
-    if (button && !button.matches('[disabled],[aria-disabled=true],[data-disabled]')) {
+    if (button && enabled(button)) {
       button.click()
       return
     }
@@ -266,10 +318,10 @@ export async function submit(site: Site, input: HTMLElement, text: string) {
   for (let i = 0; i < 16; i++) {
     await pause(90)
     if (!input.isConnected || !value(input)) throw new Error('填写失败，请检查官网')
-    if (value(input).replace(/\s/g, '') !== text.replace(/\s/g, ''))
+    if (value(input).replace(/[\s\u200b]/g, '') !== text.replace(/[\s\u200b]/g, ''))
       throw new Error('输入内容发生变化，已暂停发送')
     const button = sendButton(site, input)
-    if (button && !button.matches('[disabled],[aria-disabled=true],[data-disabled]')) {
+    if (button && enabled(button)) {
       button.click()
       return
     }

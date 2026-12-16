@@ -17,7 +17,7 @@ export const builtin: Site[] = [
   { id: 'claude', name: 'Claude', url: 'https://claude.ai/new' },
   { id: 'metaso', name: '秘塔 AI 搜索', url: 'https://metaso.cn/' },
   { id: 'zhipu', name: '智谱清言', url: 'https://chatglm.cn/' },
-  { id: 'wenxin', name: '文心', url: 'https://chat.baidu.com/' },
+  { id: 'wenxin', name: '文心', url: 'https://wenxin.baidu.com/' },
   { id: 'gpt', name: 'ChatGPT', url: 'https://chatgpt.com/' },
 ]
 export type Layout = 'columns' | 'grid' | 'rows'
@@ -32,6 +32,8 @@ export interface Preferences {
   enter: boolean
   auto: boolean
   embedByDefault: boolean
+  confirmReset: boolean
+  fusionPosition?: number
 }
 export function preferences(stored?: Partial<Preferences>): Preferences {
   const sites = stored?.sites ?? []
@@ -46,6 +48,8 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
     enter: stored?.enter ?? true,
     auto: stored?.auto ?? false,
     embedByDefault: stored?.embedByDefault ?? true,
+    confirmReset: stored?.confirmReset ?? false,
+    fusionPosition: stored?.fusionPosition,
   }
 }
 export function normalizeUrl(raw: string) {

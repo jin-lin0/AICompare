@@ -46,8 +46,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
 chrome.tabs.onRemoved.addListener(async (id) => {
   const dnr = chrome.declarativeNetRequest
   const items = await chrome.storage.session.get(null)
-  if ((await dnr.getSessionRules({ ruleIds: [id] })).length)
-    await dnr.updateSessionRules({ removeRuleIds: [id] })
+  const removeRuleIds = (await dnr.getSessionRules())
+    .filter((rule) => rule.condition.tabIds?.includes(id))
+    .map((rule) => rule.id)
+  if (removeRuleIds.length) await dnr.updateSessionRules({ removeRuleIds })
   await chrome.storage.session.remove(key(id))
   for (const [name, record] of Object.entries(items)) {
     if (name.startsWith('helper-') && (record as Owned).owner === id)

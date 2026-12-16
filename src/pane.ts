@@ -8,7 +8,9 @@ export function createPane(site: Site, native: boolean, fusion = false) {
   void pane.init()
   return pane
 }
+let sequence = 0
 export class Pane {
+  readonly mountOrder = ++sequence
   key = crypto.randomUUID()
   link: Raw<BrowserLink>
   messages: Exchange[] = []
@@ -22,6 +24,7 @@ export class Pane {
   frameUrl = ''
   frameError = ''
   frameSetupFailed = false
+  tabMode = false
   inProgress = false
   deadline?: number
   constructor(
@@ -44,7 +47,10 @@ export class Pane {
     try {
       await register(this.site)
       if (this.session !== session) return
-      if (embed) await this.embed()
+      // Zhipu's sign-in flow needs a top-level browsing context. The original
+      // card can still be selected explicitly after signing in.
+      if (this.site.id === 'zhipu') this.useTab()
+      else if (embed) await this.embed()
       else this.reader()
     } catch (error) {
       if (session !== this.session) return
@@ -76,6 +82,24 @@ export class Pane {
     this.frameSetupFailed = setupFailed
     this.loadFrame(url)
   }
+  useTab() {
+    this.reader()
+    this.tabMode = true
+  }
+  async login() {
+    if (this.inProgress) throw Error('请先停止等待')
+    await this.link.openTab(true)
+    this.useTab()
+  }
+  fallback(reason: string) {
+    if (
+      ['qwen', 'gemini', 'grok', 'gpt', 'claude', 'metaso', 'wenxin', 'zhipu'].includes(
+        this.site.id,
+      )
+    ) {
+      this.useTab()
+    } else this.reader(reason)
+  }
   reader(error = '') {
     clearTimeout(this.deadline)
     this.link.detachFrame()
@@ -89,10 +113,11 @@ export class Pane {
     clearTimeout(this.deadline)
     this.frameError = ''
     this.frameUrl = url
+    this.tabMode = false
     this.mode = 'framed'
     this.revision++
     this.status = '连接中'
-    this.deadline = window.setTimeout(() => this.reader('官网加载超时'), 20000)
+    this.deadline = window.setTimeout(() => this.fallback('官网加载超时'), 20000)
   }
   async onLoad(el: HTMLIFrameElement, early = false) {
     // A late document_start handshake can recover a timed-out frame, unless
@@ -116,7 +141,7 @@ export class Pane {
       return
     clearTimeout(this.deadline)
     if (!endpoint) {
-      this.reader(this.frameSetupFailed ? '内嵌规则未生效，请重新加载扩展' : '自动填写未连接')
+      this.fallback(this.frameSetupFailed ? '内嵌规则未生效，请重新加载扩展' : '自动填写未连接')
       return
     }
     this.mode = 'framed'
@@ -124,13 +149,11 @@ export class Pane {
     this.link.attach(endpoint)
     this.status = ''
     const ping = await this.link.request('ping').catch(() => null)
-    if (
-      rev === this.revision &&
-      this.pairing === attempt &&
-      ping?.url &&
-      /\/(sign_in|login|signin)\b/.test(ping.url)
-    )
-      this.status = '需登录'
+    if (rev !== this.revision || this.pairing !== attempt) return
+    if (ping?.blocked?.includes('验证') && !this.inProgress) {
+      this.useTab()
+      this.status = '需验证'
+    } else if (ping?.url && /\/(sign_in|login|signin)\b/.test(ping.url)) this.status = '需登录'
   }
   async open() {
     if (this.mode === 'reader') await this.link.openTab(true)
@@ -154,6 +177,7 @@ export class Pane {
     this.dispose()
     this.native = native
     this.messages = []
+    this.tabMode = false
     this.frameUrl = ''
     this.frameError = ''
     this.lastPrompt = ''

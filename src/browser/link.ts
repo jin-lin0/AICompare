@@ -71,42 +71,76 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   }
 })
 const home = chrome.tabs.getCurrent()
-// Match only the standalone framing directive on DeepSeek chat documents.
-// Other CSPs, top-level navigations and frames outside this workspace don't match.
+// Only allow the workspace itself to host these built-in sites. A compound
+// site policy may contain script nonces and other restrictions. Never replace it.
+const frameHosts = [
+  'chat.deepseek.com',
+  'www.qianwen.com',
+  'gemini.google.com',
+  'grok.com',
+  'claude.ai',
+  'metaso.cn',
+  'chatgpt.com',
+]
+let rulesReady: Promise<void> | undefined
 export async function prepareFrame(site: Site) {
-  if (site.id !== 'deepseek' || new URL(site.url).origin !== 'https://chat.deepseek.com') return
+  if (!frameHosts.includes(new URL(site.url).hostname)) return
+  rulesReady ??= installFrameRules().catch((e) => {
+    rulesReady = undefined
+    throw e
+  })
+  await rulesReady
+}
+
+async function installFrameRules() {
   const tabId = (await home)?.id
   if (!tabId) return
   const dnr = chrome.declarativeNetRequest
   const header = 'content-security-policy'
-  const policy = [
-    "frame-ancestors 'none'",
-    "frame-ancestors 'none';",
-    "frame-ancestors 'self'",
-    "frame-ancestors 'self';",
-  ]
+  const value = 'frame-ancestors ' + location.origin
+  const condition = {
+    tabIds: [tabId],
+    initiatorDomains: [chrome.runtime.id, ...frameHosts],
+    regexFilter:
+      '^https://(' + frameHosts.map((host) => host.replaceAll('.', '[.]')).join('|') + ')/',
+    resourceTypes: [dnr.ResourceType.SUB_FRAME],
+  }
+  const rules = await dnr.getSessionRules()
+  const own = rules.filter((rule) => rule.condition.tabIds?.includes(tabId)).map((rule) => rule.id)
+  const used = new Set(rules.map((rule) => rule.id))
+  let id = 1
+  while (used.has(id) || used.has(id + 1)) id += 2
+  const onlyAncestors = ['frame-ancestors *']
   await dnr.updateSessionRules({
-    removeRuleIds: [tabId],
+    removeRuleIds: own,
     addRules: [
       {
-        id: tabId,
+        id,
         condition: {
-          tabIds: [tabId],
-          initiatorDomains: [chrome.runtime.id, 'chat.deepseek.com'],
-          urlFilter: '|https://chat.deepseek.com/',
-          resourceTypes: [dnr.ResourceType.SUB_FRAME],
-          responseHeaders: [{ header, values: policy }],
-          excludedResponseHeaders: [{ header, excludedValues: policy }],
+          ...condition,
+          responseHeaders: [{ header, values: onlyAncestors }],
+          excludedResponseHeaders: [
+            { header, excludedValues: onlyAncestors },
+            { header, values: ['*;?*', '*,*'] },
+          ],
         },
         action: {
           type: dnr.RuleActionType.MODIFY_HEADERS,
-          responseHeaders: [
-            {
-              header,
-              operation: dnr.HeaderOperation.SET,
-              value: 'frame-ancestors ' + location.origin,
-            },
-          ],
+          responseHeaders: [{ header, operation: dnr.HeaderOperation.SET, value }],
+        },
+      },
+      {
+        id: id + 1,
+        condition: {
+          ...condition,
+          responseHeaders: [{ header: 'x-frame-options' }],
+          excludedResponseHeaders: [{ header, values: ['*frame-ancestors*'] }],
+        },
+        // A separate enforced frame policy takes precedence over legacy XFO.
+        // Appending it keeps any existing CSP directives intact.
+        action: {
+          type: dnr.RuleActionType.MODIFY_HEADERS,
+          responseHeaders: [{ header, operation: dnr.HeaderOperation.APPEND, value }],
         },
       },
     ],

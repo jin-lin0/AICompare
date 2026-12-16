@@ -15,6 +15,7 @@ vi.mock('../src/browser/link', () => ({
     openTab = vi.fn()
   },
   pair: vi.fn(),
+  register: vi.fn(),
 }))
 
 describe('内嵌网页的回答状态', () => {
@@ -92,4 +93,43 @@ describe('内嵌网页的回答状态', () => {
     expect(pane.frameError).toBeTruthy()
     expect(pane.link.openTab).not.toHaveBeenCalled()
   })
+})
+
+describe('官网标签页', () => {
+  it('智谱的首次登录和发送使用同一个浏览器连接', async () => {
+    const p = new Pane(
+      builtin.find((s) => s.id === 'zhipu')!,
+      true,
+      false,
+    )
+    await p.init()
+    expect(p.tabMode).toBe(true)
+    expect(p.link.openTab).not.toHaveBeenCalled()
+    const link = p.link
+    await p.open()
+    expect(link.openTab).toHaveBeenCalledWith(true)
+    vi.mocked(link.waitReady).mockRejectedValueOnce(Error('请先登录'))
+    await p.send('1', '原问题')
+    expect(p.link).toBe(link)
+    expect(link.openTab).toHaveBeenLastCalledWith()
+    expect(p.reply?.error).toBe('请先登录')
+    expect(p.lastPrompt).toBe('原问题')
+  })
+  it.each(['gpt', 'qwen', 'grok', 'gemini', 'claude', 'metaso', 'wenxin'])(
+    '%s 受限时回到阅读模式，不保留被拦截的框架',
+    async (id) => {
+      const p = new Pane(
+        builtin.find((s) => s.id === id)!,
+        true,
+        false,
+      )
+      p.mode = 'framed'
+      p.frameUrl = p.site.url
+      await p.onLoad({ contentWindow: window, isConnected: true } as unknown as HTMLIFrameElement)
+      expect(p.mode).toBe('reader')
+      expect(p.tabMode).toBe(true)
+      expect(p.frameUrl).toBe('')
+      expect(p.link.openTab).not.toHaveBeenCalled()
+    },
+  )
 })

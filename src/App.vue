@@ -13,6 +13,7 @@ import {
   PhSparkle,
   PhCircleNotch,
   PhArrowsInSimple,
+  PhArrowsOutSimple,
   PhX,
   PhCopy,
 } from '@phosphor-icons/vue'
@@ -32,6 +33,7 @@ import Menu from './ui/Menu.vue'
 import Panel from './ui/Panel.vue'
 import SiteIcon from './ui/SiteIcon.vue'
 import Settings from './ui/Settings.vue'
+import { useFullscreen } from './ui/useFullscreen'
 
 const prefs = ref(preferences())
 const sites = computed(() => [...builtin, ...prefs.value.sites])
@@ -39,9 +41,83 @@ const resolve = (id: string) => sites.value.find((s) => s.id === id)!
 const target = computed(() => resolve(prefs.value.target))
 const panels = shallowRef<Pane[]>([])
 const merged = shallowRef<Pane>()
-const all = computed(() => [...panels.value, ...(merged.value ? [merged.value] : [])])
+const all = computed(() => {
+  const list = [...panels.value]
+  if (merged.value) list.splice(prefs.value.fusionPosition ?? list.length, 0, merged.value)
+  return list
+})
+// Re-inserting iframe nodes in the DOM reloads them. Keep mount order stable
+// while the grid, recipients and saved preferences use the user's chosen order.
+const mounted = computed(() => [...all.value].sort((a, b) => a.mountOrder - b.mountOrder))
+const dragging = ref('')
+const over = ref('')
+function movePanel(pane: Pane, to: number) {
+  const list = [...all.value]
+  const from = list.indexOf(pane)
+  if (from < 0 || from === to || to < 0 || to >= list.length) return
+  list.splice(from, 1)
+  list.splice(to, 0, pane)
+  if (merged.value) {
+    const pos = list.indexOf(merged.value)
+    prefs.value.fusionPosition = pos === list.length - 1 ? undefined : pos
+  }
+  savePanels(list.filter((p) => !p.fusion))
+  nextTick(() =>
+    document.getElementById(pane.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
+  )
+}
+function dragStart(event: PointerEvent, pane: Pane) {
+  if (!event.isPrimary || event.button !== 0 || dragging.value) return
+  const grip = event.currentTarget as HTMLElement
+  const grid = grip.closest('.panels')!
+  grip.setPointerCapture(event.pointerId)
+  dragging.value = pane.key
+  let x = event.clientX,
+    y = event.clientY
+  let anim = 0
+  function locate() {
+    const hit = document.elementFromPoint(x, y)?.closest('.pane')
+    over.value = hit?.id ?? ''
+    const bounds = grid.getBoundingClientRect()
+    const edge = (v: number, start: number, end: number) =>
+      v < start + 28 ? -14 : v > end - 28 ? 14 : 0
+    const dx = edge(x, bounds.left, bounds.right),
+      dy = edge(y, bounds.top, bounds.bottom)
+    if (dx || dy) {
+      grid.scrollBy(dx, dy)
+      anim = requestAnimationFrame(locate)
+    }
+  }
+  function track(e: PointerEvent) {
+    x = e.clientX
+    y = e.clientY
+    cancelAnimationFrame(anim)
+    locate()
+  }
+  function finish(e: PointerEvent) {
+    if (e.type === 'pointerup') {
+      track(e)
+      movePanel(
+        pane,
+        all.value.findIndex((p) => p.key === over.value),
+      )
+    }
+    cancelAnimationFrame(anim)
+    dragging.value = ''
+    over.value = ''
+    grip.removeEventListener('pointermove', track)
+    grip.removeEventListener('pointerup', finish)
+    grip.removeEventListener('lostpointercapture', finish)
+  }
+  grip.addEventListener('pointermove', track)
+  grip.addEventListener('pointerup', finish)
+  grip.addEventListener('lostpointercapture', finish)
+}
 const active = computed(() => panels.value.map((p) => p.site.id))
-const full = ref('')
+const { full, workspaceFull, toggleFull, leaveWindow } = useFullscreen(toast)
+watch(all, (panes) => {
+  if (full.value && !panes.some((p) => p.key === full.value)) void leaveWindow()
+})
 const question = ref('')
 const clipboard = navigator.clipboard
 const previous = shallowRef<Round>()
@@ -93,7 +169,6 @@ function savePanels(next: Pane[]) {
 }
 function setLayout(id: Layout) {
   prefs.value.layout = id
-  full.value = ''
 }
 watch(
   prefs,
@@ -111,21 +186,14 @@ onMounted(async () => {
   prefs.value = preferences(saved.preferences as Partial<Preferences>)
   panels.value = prefs.value.active.map((id) => createPane(resolve(id), prefs.value.embedByDefault))
   loaded.value = true
-  window.addEventListener('keydown', escape)
   input.value?.focus()
 })
-function escape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !document.querySelector(':popover-open,dialog[open]'))
-    full.value = ''
-}
 onBeforeUnmount(() => {
   all.value.forEach((p) => p.dispose())
-  window.removeEventListener('keydown', escape)
 })
 // Clear helper tabs on workspace navigation/reload, as well as on tab close.
 window.addEventListener('pagehide', () => all.value.forEach((p) => p.dispose()))
 function forgetFusion() {
-  if (merged.value?.key === full.value) full.value = ''
   merged.value?.dispose()
   merged.value = undefined
 }
@@ -139,7 +207,6 @@ function close(pane: Pane) {
   pane.dispose()
   invalidate(pane)
   savePanels(panels.value.filter((p) => p !== pane))
-  if (full.value === pane.key) full.value = ''
 }
 function reset(pane: Pane) {
   if (pane.inProgress) return
@@ -148,15 +215,10 @@ function reset(pane: Pane) {
 }
 function resetAll() {
   if (busy.value) return
-  if (
-    all.value.some((p) => p.messages.length) &&
-    !confirm('为所有网站新建会话？当前对比将被清空。')
-  )
-    return
+  if (prefs.value.confirmReset && !confirm('为所有网站新建会话？当前对比将被清空。')) return
   panels.value.forEach(reset)
   forgetFusion()
   previous.value = undefined
-  full.value = ''
   input.value?.focus()
 }
 async function choose(s: Site, replace?: Pane) {
@@ -177,7 +239,6 @@ async function choose(s: Site, replace?: Pane) {
     invalidate(replace)
     savePanels(panels.value.map((p) => (p === replace ? pane : p)))
   } else savePanels([...panels.value, pane])
-  full.value = ''
   await nextTick()
   document.getElementById(pane.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
@@ -207,7 +268,6 @@ async function saveSite(s: Site) {
     savePanels([...panels.value, createPane(s, prefs.value.embedByDefault)])
   }
   settings.value = ''
-  full.value = ''
 }
 async function removeSite(s: Site) {
   if (busy.value) throw Error('请等待本轮完成')
@@ -275,7 +335,6 @@ async function fuse() {
     forgetFusion()
     const panel = createPane(site, prefs.value.embedByDefault, true)
     merged.value = panel
-    full.value = ''
     await nextTick()
     document.getElementById(panel.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     await panel.send(crypto.randomUUID(), prompt, '融合 · ' + round.question)
@@ -307,9 +366,16 @@ function confirmReply() {
     <header class="toolbar">
       <div class="brand"><img src="/icon.png" alt="" />AICompare</div>
       <div class="divider"></div>
-      <button class="ghost" :disabled="busy" @click="resetAll"><PhNotePencil />新建会话</button>
+      <button
+        class="ghost"
+        title="全部新建会话"
+        aria-label="新建会话"
+        :disabled="busy"
+        @click="resetAll"
+      >
+        <PhNotePencil />新建会话
+      </button>
       <div class="end tools">
-        <button v-if="full" class="soft" @click="full = ''"><PhArrowsInSimple />退出全屏</button>
         <Menu class="ghost" title="添加面板"
           ><template #button><PhPlus /><span>添加网站</span></template>
           <Choices
@@ -334,25 +400,41 @@ function confirmReply() {
           </button>
         </Menu>
         <div class="divider"></div>
+        <button
+          class="icon"
+          :title="workspaceFull ? '退出工作台全屏' : '工作台全屏'"
+          @click="toggleFull()"
+        >
+          <PhArrowsInSimple v-if="workspaceFull" /><PhArrowsOutSimple v-else />
+        </button>
         <button class="icon" title="设置" @click="settings = 'general'"><PhGearSix /></button>
       </div>
     </header>
     <div
       class="panels"
-      :class="full ? 'single' : layout.id"
+      :class="[layout.id, { dragging }]"
       :style="{ '--count': all.length, '--cols': all.length >= 5 ? 3 : Math.min(2, all.length) }"
     >
       <Panel
-        v-for="p in all"
+        v-for="p in mounted"
         :key="p.key"
         :id="p.key"
-        v-show="!full || full === p.key"
+        :style="{ order: all.indexOf(p) }"
+        :class="{
+          expanded: full === p.key,
+          moving: dragging === p.key,
+          destination: over === p.key && dragging !== p.key,
+        }"
+        :position="all.indexOf(p)"
+        :count="all.length"
+        @drag="(e) => dragStart(e, p)"
+        @move="(step) => movePanel(p, all.indexOf(p) + step)"
         :pane="p"
         :sites="sites"
         :active="active"
         :full="full === p.key"
         @close="close(p)"
-        @full="full = full ? '' : p.key"
+        @full="toggleFull(p.key)"
         @reset="reset(p)"
         @change="(s) => run(() => choose(s, p))"
         @custom="settings = 'edit'"

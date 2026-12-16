@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { editor, sendButton, snapshot, submit, fill } from '../src/browser/editor'
+import { blocker, editor, sendButton, snapshot, submit, fill } from '../src/browser/editor'
 import { builtin } from '../src/model'
 
 const site = (id: string) => builtin.find((s) => s.id === id)!
@@ -185,4 +185,61 @@ it('DeepSeek 备用消息结构不会把用户消息和思考内容作为答案'
     '<div class="ds-chat-message"><section class="ds-think-content">推理中</section><p>完整答案</p></div>',
   )
   expect(snapshot(site('deepseek')).text).toBe('完整答案')
+})
+
+describe('更多网站的聊天控件', () => {
+  it.each([
+    [
+      'qwen',
+      '<div contenteditable="true" data-slate-editor="true"></div>',
+      'data-session-switch-target="send-query"',
+    ],
+    ['gpt', '<div contenteditable="true" id="prompt-textarea"></div>', 'data-testid="send-button"'],
+    ['grok', '<textarea aria-label="向 Grok 提任何问题"></textarea>', 'data-testid="chat-submit"'],
+    [
+      'claude',
+      '<div contenteditable="true" data-testid="chat-input"></div>',
+      'data-testid="send-message"',
+    ],
+    [
+      'gemini',
+      '<div class="ql-editor" role="textbox" contenteditable="true"></div>',
+      'class="send-button"',
+    ],
+    [
+      'zhipu',
+      '<div class="chat-sender"><textarea class="el-textarea__inner"></textarea></div>',
+      'class="send-button"',
+    ],
+    [
+      'metaso',
+      '<textarea class="search-consult-textarea"></textarea>',
+      'class="send-arrow-button"',
+    ],
+    ['wenxin', '<textarea id="chat-textarea"></textarea>', 'id="ci-submit-button-ai"'],
+  ])('%s 使用聊天框和正确按钮，跳过反馈表单', (id, html, attrs) => {
+    document.body.innerHTML =
+      '<main>' +
+      html +
+      '<button ' +
+      attrs +
+      '></button></main><aside><textarea placeholder="反馈"></textarea></aside>'
+    const node = editor(site(id))
+    expect(node).toBe(document.querySelector('main textarea,main [contenteditable=true]'))
+    expect(sendButton(site(id), node!)).toBe(document.querySelector('main button'))
+    document.querySelector('main')!.remove()
+    expect(editor(site(id))).toBeUndefined()
+  })
+  it('千问的营销弹窗阻止自动填写，关闭后再用原聊天框', () => {
+    document.body.innerHTML =
+      '<main aria-hidden="true"><div data-slate-editor="true" contenteditable="true"></div></main><div role="dialog">会员优惠</div>'
+    expect(blocker(site('qwen'))).toContain('弹窗')
+    document.querySelector('main')!.removeAttribute('aria-hidden')
+    expect(blocker(site('qwen'))).toBeUndefined()
+  })
+  it('官网验证页需要用户手动完成', () => {
+    document.body.innerHTML = '<div id="challenge-running"></div>'
+    expect(blocker(site('claude'))).toContain('验证')
+    expect(blocker(site('gpt'))).toContain('验证')
+  })
 })
