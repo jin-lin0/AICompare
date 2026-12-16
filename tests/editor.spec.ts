@@ -256,3 +256,58 @@ it('智谱会话的输入框不依赖动态类名，忽略其他表单', () => {
     '<div class="chat-sender"><textarea></textarea></div><textarea placeholder="反馈"></textarea>'
   expect(editor(site('zhipu'))).toBe(document.querySelector('.chat-sender textarea'))
 })
+
+describe('ChatGPT 的编辑器与发送按钮', () => {
+  const gpt = site('gpt')
+  const text = '第一行\n第二行'
+  beforeEach(() => {
+    vi.useFakeTimers()
+    document.body.innerHTML =
+      '<form><div class="ProseMirror" id="prompt-textarea" contenteditable="true"></div><button id="composer-submit-button" type="button" aria-label="启动语音模式"></button></form><aside><button data-testid="send-button">反馈</button></aside>'
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('相同的多行草稿直接发送，等语音按钮切换并可用后只点一次', async () => {
+    const field = editor(gpt)!
+    vi.spyOn(field, 'innerText', 'get').mockReturnValue('第一行\n\n第二行\u200b')
+    const paste = vi.fn()
+    field.addEventListener('paste', paste)
+    const button = document.querySelector('form button') as HTMLButtonElement
+    const click = vi.fn()
+    button.addEventListener('click', click)
+    expect(sendButton(gpt, field)).toBeUndefined()
+    const pending = submit(gpt, field, text)
+    await vi.advanceTimersByTimeAsync(2600)
+    button.setAttribute('aria-label', '发送提示')
+    button.disabled = true
+    await vi.advanceTimersByTimeAsync(500)
+    expect(click).not.toHaveBeenCalled()
+    button.disabled = false
+    await vi.advanceTimersByTimeAsync(1000)
+    await pending
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(paste).not.toHaveBeenCalled()
+  })
+
+  it('输入框重建后重新定位，保护不同的草稿', async () => {
+    const initial = editor(gpt)!
+    const replacement = document.createElement('textarea')
+    replacement.id = 'prompt-textarea'
+    replacement.value = '之前写的内容'
+    initial.addEventListener('focus', () => initial.replaceWith(replacement))
+    const pending = expect(submit(gpt, initial, text)).rejects.toThrow('草稿')
+    await vi.advanceTimersByTimeAsync(1000)
+    await pending
+    expect(replacement.value).toBe('之前写的内容')
+  })
+
+  it('等待时草稿被修改，不能点发送', async () => {
+    const field = editor(gpt)!
+    field.textContent = '原文'
+    const pending = expect(submit(gpt, field, '原文')).rejects.toThrow('发生变化')
+    await vi.advanceTimersByTimeAsync(700)
+    field.textContent = '修改后'
+    await vi.advanceTimersByTimeAsync(300)
+    await pending
+  })
+})

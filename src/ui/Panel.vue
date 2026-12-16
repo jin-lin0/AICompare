@@ -78,7 +78,7 @@ const tabIssue = ref('')
 async function checkTab() {
   const { pane } = props
   const tab = pane.link.tab
-  if (!pane.tabOnly || !tab || pane.inProgress) {
+  if (!pane.tabControls || !tab || pane.inProgress) {
     tabIssue.value = ''
     return
   }
@@ -219,7 +219,7 @@ function scroll() {
         >
           <PhArrowClockwise />
         </button>
-        <template v-if="pane.tabOnly">
+        <template v-if="pane.tabControls">
           <Menu
             v-if="!pane.fusion && pane.tabMode"
             class="icon"
@@ -274,7 +274,14 @@ function scroll() {
           <button :disabled="pane.inProgress" @click="run(() => pane.refresh())">
             <PhArrowClockwise />刷新
           </button>
-          <button v-if="!pane.tabOnly" @click="run(() => pane.open())">
+          <button
+            v-if="pane.tabControls && !pane.tabOnly"
+            :disabled="pane.inProgress"
+            @click="run(showOriginal)"
+          >
+            <PhBrowser />切换到内嵌官网
+          </button>
+          <button v-if="!pane.tabControls" @click="run(() => pane.open())">
             <PhArrowSquareOut />在新标签页打开
           </button>
           <button
@@ -342,10 +349,16 @@ function scroll() {
               <PhCopy />
             </button>
           </div>
-          <Answer v-if="m.text" :text="m.text" /><PhCircleNotch
-            v-else-if="m.stage === 'waiting'"
-            class="spin"
-          />
+          <Answer v-if="m.text" :text="m.text" />
+          <div v-else-if="m.stage === 'waiting'" class="waiting">
+            <PhCircleNotch class="spin" />
+            <template v-if="!m.sent && pane.tabMode">
+              正在连接官网
+              <button v-if="pane.link.hasTab" class="ghost" @click="run(() => pane.open())">
+                查看官网
+              </button>
+            </template>
+          </div>
           <span class="red" v-if="m.error && m !== answer">{{ m.error }}</span>
         </article>
       </div>
@@ -365,7 +378,7 @@ function scroll() {
           </button>
         </div>
         <span v-if="tabIssue" class="truncate tab-title">{{ tabIssue }}</span>
-        <span v-else-if="pane.tabOnly && pane.link.tab?.path" class="truncate tab-title">{{
+        <span v-else-if="pane.tabControls && pane.link.tab?.path" class="truncate tab-title">{{
           pane.link.tab.title
         }}</span>
         <button

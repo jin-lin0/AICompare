@@ -146,3 +146,79 @@ it('用户关闭已连接的官网后，不静默另开新会话', async () => {
   expect(link.hasTab).toBe(false)
   await expect(link.openTab()).rejects.toThrow('标签页已关闭')
 })
+
+it('Grok 加载超过十秒后才出现输入框也能继续，验证页立即提示', async () => {
+  vi.useFakeTimers()
+  const { sendMessage } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const link = new BrowserLink(builtin.find((s) => s.id === 'grok')!)
+  link.attach({ tabId: 2 })
+  const start = Date.now()
+  sendMessage.mockImplementation(async () => ({
+    url: 'https://grok.com/',
+    ready: Date.now() - start >= 14000,
+  }))
+  const ready = link.waitReady()
+  await vi.advanceTimersByTimeAsync(14500)
+  await ready
+  expect(sendMessage.mock.calls.every(([, cmd]) => cmd.action === 'ping')).toBe(true)
+  sendMessage.mockResolvedValue({ blocked: '请在官网完成验证' })
+  await expect(link.waitReady()).rejects.toThrow('验证')
+})
+
+it('Gemini 内嵌故障只在发送前建议换到标签页', async () => {
+  const { sendMessage } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const link = new BrowserLink(builtin.find((s) => s.id === 'gemini')!)
+  link.attach({ tabId: 2, documentId: 'embedded' })
+  sendMessage.mockResolvedValue({ blocked: 'Gemini 开小差了，请检查官网' })
+  await expect(link.waitReady()).resolves.toBe('use-tab')
+  link.attach({ tabId: 3 })
+  await expect(link.waitReady()).rejects.toThrow('开小差')
+})
+
+it('Gemini 首页重定向只为扩展自己的后台页重试一次，保留所选账号', async () => {
+  vi.useFakeTimers()
+  const { sendMessage } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const url = 'https://gemini.google.com/u/2/'
+  const update = vi.fn().mockResolvedValue({})
+  Object.assign(chrome.tabs, {
+    create: async () => ({ id: 5 }),
+    get: async () => ({ id: 5, url, status: 'complete', active: false }),
+    update,
+  })
+  Object.assign(chrome, { i18n: { getUILanguage: () => 'zh-CN' } })
+  const link = new BrowserLink(builtin.find((s) => s.id === 'gemini')!)
+  await link.openTab()
+  sendMessage.mockResolvedValue({ url, ready: false })
+  const ready = link.waitReady()
+  await vi.advanceTimersByTimeAsync(16000)
+  expect(update).toHaveBeenCalledTimes(1)
+  expect(update).toHaveBeenCalledWith(5, { url: 'https://gemini.google.com/u/2/app?hl=zh-CN' })
+  sendMessage.mockResolvedValue({ url: 'https://gemini.google.com/u/2/app', ready: true })
+  await vi.advanceTimersByTimeAsync(600)
+  await ready
+  link.dispose()
+})
+
+it('不导航用户自己的 Gemini 标签页，停止等待后也不再轮询', async () => {
+  vi.useFakeTimers()
+  const { sendMessage } = tabsFixture()
+  const { BrowserLink } = await import('../src/browser/link')
+  const update = vi.fn()
+  Object.assign(chrome.tabs, { create: async () => ({ id: 6 }), update })
+  const link = new BrowserLink(builtin.find((s) => s.id === 'gemini')!)
+  await link.openTab(true)
+  sendMessage.mockResolvedValue({ url: 'https://gemini.google.com/', ready: false })
+  let stopped = false
+  const ready = link.waitReady(() => stopped)
+  await vi.advanceTimersByTimeAsync(9200)
+  stopped = true
+  const count = sendMessage.mock.calls.length
+  await vi.advanceTimersByTimeAsync(1000)
+  await ready
+  expect(sendMessage).toHaveBeenCalledTimes(count)
+  expect(update).not.toHaveBeenCalled()
+  link.dispose()
+})

@@ -461,6 +461,13 @@ iframe {
   overflow-wrap: anywhere;
   font-size: 15px;
 }
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
 .history article {
   max-width: 850px;
   margin: 0 auto 35px;

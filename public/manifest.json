@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AICompare",
   "description": "同步向多个 AI 网站提问，并排阅读回答，选一个网站融合本轮结果。",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minimum_chrome_version": "128",
   "action": { "default_title": "打开 AICompare" },
   "icons": { "128": "icon.png" },

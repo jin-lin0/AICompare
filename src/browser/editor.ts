@@ -43,8 +43,8 @@ const sites: Record<string, Selectors> = {
   },
   grok: {
     input:
-      '.tiptap[contenteditable=true],.ProseMirror[contenteditable=true],textarea[aria-label*="Grok" i]',
-    send: '[data-testid="chat-submit"],button[data-composer-action="send"],button[aria-label="Submit"],button[aria-label="发送提示"]',
+      '.tiptap[contenteditable=true],.ProseMirror[contenteditable=true],textarea[aria-label*="Grok" i],textarea[placeholder*="Grok" i],textarea[placeholder^="Ask, create images" i],textarea[data-testid="chat-input"],[data-testid="chat-input"] textarea',
+    send: '[data-testid="chat-submit"],button[data-composer-action="send"],button[aria-label="Submit" i],button[aria-label="提交"],button[aria-label="发送提示"]',
     answer:
       '.response-content-markdown,[data-testid="assistant-message"] .markdown,.message-bubble:not(.user) .markdown,.markdown-body',
   },
@@ -72,9 +72,8 @@ const sites: Record<string, Selectors> = {
       '.ai-message .markdown-body,.markdown-body,.markdown-container,.answer-content .markdown, .chat-answer .markdown',
   },
   gpt: {
-    input:
-      '#prompt-textarea[contenteditable=true],textarea#prompt-textarea,.ProseMirror[contenteditable=true]',
-    send: '#composer-submit-button[data-testid="send-button"],[data-testid="send-button"],[data-testid="fruitjuice-send-button"],button[aria-label="Send prompt"],button[aria-label="发送提示"]',
+    input: '#prompt-textarea[contenteditable=true],textarea#prompt-textarea',
+    send: 'button#composer-submit-button,button[data-testid="send-button"],button[data-testid="fruitjuice-send-button"],button[aria-label="Send prompt" i],button[aria-label="发送提示"],button[aria-label="发送消息"],button[aria-label="发送"],button[aria-label="Send message" i],button[aria-label="Send" i]',
     answer: '[data-message-author-role="assistant"] .markdown,[data-turn="assistant"] .markdown',
   },
 }
@@ -151,7 +150,14 @@ export function editor(site: Site) {
     ['qwen', 'gemini', 'gpt', 'grok', 'claude', 'wenxin', 'zhipu', 'metaso'].includes(site.id) &&
     !site.input
   ) {
-    const field = find(sites[site.id].input)
+    const field =
+      site.id === 'gpt'
+        ? find(
+            '#prompt-textarea[contenteditable=true]',
+            sites.gpt.input,
+            '.ProseMirror[contenteditable=true]:not(aside *,[role=dialog] *)',
+          )
+        : find(sites[site.id].input)
     if (
       field &&
       !field.matches('[readonly],[disabled],[aria-disabled=true]') &&
@@ -176,6 +182,31 @@ export function editor(site: Site) {
 }
 export function sendButton(site: Site, input: HTMLElement) {
   if (site.send) return find(site.send)
+  if (site.id === 'gpt') {
+    // ChatGPT reuses the submit control for voice and stop actions.
+    const form = input.closest('form')
+    const scope = form || document
+    const selectors = form ? sites.gpt.send + ',button[type="submit"]' : sites.gpt.send!
+    const buttons = Array.from(scope.querySelectorAll<HTMLElement>(selectors)).filter((button) => {
+      if (!shown(button) || (!form && button.closest('form,aside,[role=dialog]'))) return false
+      const label = [
+        button.dataset.testid,
+        button.getAttribute('aria-label'),
+        button.title,
+        button.innerText,
+      ].join(' ')
+      return !/voice|speech|audio|dictat|microphone|stop|cancel|attach|语音|听写|录音|麦克风|停止|取消|附件/i.test(
+        label,
+      )
+    })
+    return (
+      buttons.find((b) => b.id === 'composer-submit-button') ??
+      buttons.find((b) =>
+        b.matches('[data-testid="send-button"],[data-testid="fruitjuice-send-button"]'),
+      ) ??
+      (buttons.length === 1 ? buttons[0] : undefined)
+    )
+  }
   if (site.id === 'doubao') {
     const send = find(sites.doubao.send, 'button[data-testid="send-button"]')
     if (send && !send.matches('[data-chat-action="stop"],[aria-label*="停止"]')) return send
@@ -203,8 +234,8 @@ function value(node: HTMLElement) {
   return (
     node instanceof HTMLTextAreaElement ? node.value : node.innerText || node.textContent || ''
   )
-    .trim()
     .replaceAll('\u200b', '')
+    .trim()
 }
 function enabled(button: HTMLElement) {
   return !button.matches(
@@ -263,10 +294,15 @@ export async function fill(input: HTMLElement, text: string) {
 function matchesDraft(input: HTMLElement, current: string, text: string) {
   const expected = text.replace(/\r\n?/g, '\n').replaceAll('\u200b', '').trim()
   if (current === expected) return true
-  return input.isContentEditable && current.replace(/\n+/g, '\n') === expected.replace(/\n+/g, '\n')
+  if (!input.isContentEditable) return false
+  const rendered = (s: string) =>
+    s.replaceAll('\u00a0', ' ').replace(/\r\n?/g, '\n').replace(/\n+/g, '\n')
+  return rendered(current) === rendered(expected)
 }
 
-async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
+async function submitStable(site: Site, initial: HTMLElement, text: string) {
+  const gpt = site.id === 'gpt'
+  const chatPath = location.pathname
   if (busy()) throw new Error('正在生成上一条回答')
   // Focus first. The placeholder may be detached synchronously or after the
   // first input. Only write to a freshly located, stable and empty editor.
@@ -277,9 +313,11 @@ async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
   let attempts = 0
   let verified = 0
   const start = Date.now()
-  while (Date.now() - start < 8000) {
+  while (Date.now() - start < (gpt ? 12000 : 8000)) {
     await pause(90)
-    if (doubaoDialogOpen()) throw new Error('请先处理豆包弹窗')
+    if (gpt && location.pathname !== chatPath) throw Error('会话已切换，请重新选择标签页')
+    const reason = blocker(site)
+    if (reason) throw new Error(reason)
     const current = editor(site)
     const now = Date.now()
     if (current !== field) {
@@ -293,6 +331,7 @@ async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
     if (busy()) throw new Error('正在生成上一条回答')
     const draft = value(field)
     if (!draft) {
+      if (gpt && verified) throw Error('输入内容发生变化，已暂停发送')
       verified = 0
       if (attempts >= 3 || now - written < 650) continue
       attempts++
@@ -301,7 +340,7 @@ async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
       continue
     }
     if (!matchesDraft(field, draft, text)) {
-      throw new Error(attempts ? '输入内容发生变化，已暂停发送' : '官网有未发送的草稿')
+      throw new Error(attempts || verified ? '输入内容发生变化，已暂停发送' : '官网有未发送的草稿')
     }
     if (!verified) verified = now
     // Do not press Enter or retry a click. The real control may not have
@@ -313,13 +352,13 @@ async function submitDoubao(site: Site, initial: HTMLElement, text: string) {
       return
     }
   }
-  if (!field || !field.isConnected) throw new Error('豆包输入框未就绪，请检查登录或弹窗')
-  if (!value(field)) throw new Error('豆包未保留输入，请打开官网重试')
-  throw new Error('豆包发送按钮不可用，请检查官网')
+  if (!field || !field.isConnected) throw new Error(site.name + '输入框未就绪，请检查登录或弹窗')
+  if (!value(field)) throw new Error(site.name + '未保留输入，请打开官网重试')
+  throw new Error(site.name + '发送按钮不可用，请检查官网')
 }
 
 export async function submit(site: Site, input: HTMLElement, text: string) {
-  if (site.id === 'doubao') return submitDoubao(site, input, text)
+  if (site.id === 'doubao' || site.id === 'gpt') return submitStable(site, input, text)
   await fill(input, text)
   for (let i = 0; i < 16; i++) {
     await pause(90)

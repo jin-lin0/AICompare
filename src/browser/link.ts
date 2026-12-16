@@ -75,7 +75,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 const home = chrome.tabs.getCurrent()
 // Only allow the workspace itself to host these built-in sites. A compound
 // site policy may contain script nonces and other restrictions. Never replace it.
-const frameHosts = ['chat.deepseek.com', 'www.qianwen.com', 'metaso.cn']
+const frameHosts = ['chat.deepseek.com', 'www.qianwen.com', 'metaso.cn', 'gemini.google.com']
 let rulesReady: Promise<void> | undefined
 export async function prepareFrame(site: Site) {
   if (!frameHosts.includes(new URL(site.url).hostname)) return
@@ -322,17 +322,75 @@ export class BrowserLink {
     }
     return result
   }
-  async waitReady() {
+  // Gemini can redirect /app back to its landing page. Leave user tabs,
+  // login pages, account selection and active editors untouched.
+  private async enterGemini(url: URL, cancelled: () => boolean) {
+    const id = this.fallback
+    if (!id || !this.owned || this.end?.documentId) return false
+    const tab = await chrome.tabs.get(id).catch(() => undefined)
+    if (
+      this.closed ||
+      cancelled() ||
+      !this.owned ||
+      this.fallback !== id ||
+      !tab ||
+      tab.active ||
+      tab.pendingUrl ||
+      tab.url !== url.href ||
+      tab.status !== 'complete'
+    )
+      return false
+    const account = url.pathname.match(/^\/u\/\d+\//)?.[0] || '/'
+    const dest = new URL(account + 'app', this.site.url)
+    dest.searchParams.set('hl', chrome.i18n.getUILanguage())
+    await chrome.tabs.update(id, { url: dest.href })
+    return true
+  }
+  async waitReady(cancelled = () => false): Promise<'use-tab' | void> {
+    const gemini = this.site.id === 'gemini'
+    const embedded = gemini && !!this.end?.documentId
+    const timeout = embedded
+      ? 22000
+      : gemini || this.site.id === 'grok'
+        ? 45000
+        : this.site.id === 'gpt'
+          ? 20000
+          : 10000
+    const started = Date.now()
     let connected = false
-    for (let index = 0; index < 40 && !this.closed; index++) {
+    let redirected = false
+    let landingSince: number | undefined
+    while (Date.now() - started < timeout && !this.closed && !cancelled()) {
+      if (this.lostTab && !this.end) throw Error('标签页已关闭，请重新连接')
       const ping = await this.request('ping').catch(() => undefined)
+      if (this.closed || cancelled()) return
+      if (embedded && ping?.blocked?.includes('开小差')) return 'use-tab'
       if (ping?.blocked) throw Error(ping.blocked)
       if (ping?.ready) return
       connected ||= !!ping
-      if (ping?.url && /\/(login|sign_in|signin)(\/|$|\?)/i.test(ping.url))
+      const url = ping?.url ? new URL(ping.url) : undefined
+      if (url && /\/(login|sign_in|sign-in|signin)(\/|$)/i.test(url.pathname))
         throw Error('请先登录' + this.site.name)
-      await sleep(250)
+      if (
+        gemini &&
+        url &&
+        url.origin === new URL(this.site.url).origin &&
+        /^\/(?:u\/\d+\/)?(?:(?:about|overview)\/?)?$/.test(url.pathname)
+      ) {
+        landingSince ??= Date.now()
+        if (Date.now() - landingSince >= 6000) {
+          if (embedded) return 'use-tab'
+          if (!redirected && !ping?.busy && (await this.enterGemini(url, cancelled))) {
+            redirected = true
+            landingSince = undefined
+          }
+        }
+      } else if (url) landingSince = undefined
+      await sleep(Date.now() - started < 5000 ? 250 : 500)
     }
+    if (this.closed || cancelled()) return
+    if (embedded) return 'use-tab'
+    if (landingSince !== undefined) throw Error('Gemini 停在首页，请进入对话页')
     throw Error(connected ? '未找到官网输入框' : '网页未连接，请打开官网检查')
   }
   dispose() {

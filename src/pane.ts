@@ -30,7 +30,10 @@ export class Pane {
   needsChoice = false
   connecting = false
   get tabOnly() {
-    return supportsTabs(this.site)
+    return supportsTabs(this.site) && this.site.id !== 'gemini'
+  }
+  get tabControls() {
+    return this.tabOnly || (this.site.id === 'gemini' && this.tabMode)
   }
   inProgress = false
   deadline?: number
@@ -54,7 +57,7 @@ export class Pane {
     try {
       await register(this.site)
       if (this.session !== session) return
-      if (this.tabOnly) {
+      if (this.tabOnly || (!embed && this.site.id === 'gemini')) {
         if (!this.fusion && session === 0 && !this.link.hasTab) {
           try {
             await this.listTabs()
@@ -130,7 +133,7 @@ export class Pane {
     this.useTab()
   }
   fallback(reason: string) {
-    if (this.tabOnly || ['qwen', 'metaso', 'wenxin'].includes(this.site.id)) {
+    if (supportsTabs(this.site) || ['qwen', 'metaso', 'wenxin'].includes(this.site.id)) {
       this.useTab()
     } else this.reader(reason)
   }
@@ -147,6 +150,7 @@ export class Pane {
     clearTimeout(this.deadline)
     this.frameError = ''
     this.frameUrl = url
+    this.needsChoice = false
     this.tabMode = false
     this.mode = 'framed'
     this.revision++
@@ -184,7 +188,9 @@ export class Pane {
     this.status = ''
     const ping = await this.link.request('ping').catch(() => null)
     if (rev !== this.revision || this.pairing !== attempt) return
-    if (ping?.blocked?.includes('验证') && !this.inProgress) {
+    if (this.site.id === 'gemini' && ping?.blocked?.includes('开小差') && !this.inProgress) {
+      this.useTab()
+    } else if (ping?.blocked?.includes('验证') && !this.inProgress) {
       this.useTab()
       this.status = '需验证'
     } else if (ping?.url && /\/(sign_in|login|signin)\b/.test(ping.url)) this.status = '需登录'
@@ -264,8 +270,17 @@ export class Pane {
       if (this.needsChoice) throw Error('请先选择官网标签页')
       if (this.mode === 'reader') await this.link.openTab()
       if (this.session !== session) return
-      await this.link.waitReady()
-      if (this.session !== session) return
+      const cancelled = () => this.session !== session
+      const next = await this.link.waitReady(cancelled)
+      if (cancelled()) return
+      // Only change contexts before a submission. A slow reply must never cause a second send.
+      if (next === 'use-tab') {
+        this.useTab()
+        await this.link.openTab()
+        if (cancelled()) return
+        await this.link.waitReady(cancelled)
+        if (cancelled()) return
+      }
       this.status = ''
       await this.link.request('send', id, question)
       item.sent = true

@@ -12,6 +12,7 @@ vi.mock('../src/browser/link', () => ({
     detachFrame = vi.fn()
     frameAlive = vi.fn().mockResolvedValue(false)
     attach = vi.fn()
+    currentUrl = vi.fn().mockResolvedValue('https://gemini.google.com/app')
     openTab = vi.fn()
     dispose = vi.fn()
     availableTabs = vi.fn().mockResolvedValue([])
@@ -19,6 +20,7 @@ vi.mock('../src/browser/link', () => ({
   },
   pair: vi.fn(),
   register: vi.fn(),
+  prepareFrame: vi.fn().mockResolvedValue(undefined),
 }))
 
 describe('内嵌网页的回答状态', () => {
@@ -142,7 +144,7 @@ describe('受限网站的会话选择', () => {
   const first = { id: 10, title: '会话 A', path: '/chat/general/a' }
   const second = { id: 11, title: '会话 B', path: '/chat/general/b' }
 
-  it.each(['gemini', 'gpt', 'claude', 'grok', 'zhipu'])(
+  it.each(['gpt', 'claude', 'grok', 'zhipu'])(
     '%s 开启默认内嵌或显式切换时均不创建 iframe',
     async (id) => {
       const p = new Pane(
@@ -186,5 +188,60 @@ describe('受限网站的会话选择', () => {
     expect(p.needsChoice).toBe(false)
     expect(p.link.useExisting).toHaveBeenCalledWith(second)
     expect(p.link.useExisting).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Gemini 官网', () => {
+  const gemini = builtin.find((s) => s.id === 'gemini')!
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('默认在卡片内加载对话页，关闭内嵌设置后仍可连接已有标签页', async () => {
+    const p = new Pane(gemini, true, false)
+    await p.init()
+    expect(p.mode).toBe('framed')
+    expect(p.frameUrl).toBe(gemini.url)
+    expect(p.link.openTab).not.toHaveBeenCalled()
+    p.dispose()
+    const tabs = new Pane(gemini, false, false)
+    await tabs.init()
+    expect(tabs.mode).toBe('reader')
+    expect(tabs.tabControls).toBe(true)
+    expect(tabs.link.availableTabs).toHaveBeenCalledOnce()
+  })
+
+  it('内嵌没有输入框时切换到标签页，只提交一次', async () => {
+    const p = new Pane(gemini, true, false)
+    await p.init()
+    p.status = ''
+    vi.mocked(p.link.waitReady).mockResolvedValueOnce('use-tab').mockResolvedValueOnce(undefined)
+    vi.mocked(p.link.request).mockImplementation(async (action) =>
+      action === 'read' ? { text: '回答' } : {},
+    )
+    const pending = p.send('turn', '这是问题')
+    await vi.advanceTimersByTimeAsync(4200)
+    await pending
+    expect(p.mode).toBe('reader')
+    expect(p.frameUrl).toBe('')
+    expect(p.link.openTab).toHaveBeenCalledOnce()
+    expect(vi.mocked(p.link.request).mock.calls.filter(([action]) => action === 'send')).toEqual([
+      ['send', 'turn', '这是问题'],
+    ])
+    expect(p.reply?.stage).toBe('done')
+  })
+
+  it('已提交后官网报错不自动再发', async () => {
+    const p = new Pane(gemini, true, false)
+    await p.init()
+    p.status = ''
+    vi.mocked(p.link.request)
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(Error('Gemini 开小差了'))
+    const pending = p.send('turn', '这是问题')
+    await vi.advanceTimersByTimeAsync(400)
+    await pending
+    expect(p.reply).toMatchObject({ stage: 'failed', sent: true })
+    expect(p.link.openTab).not.toHaveBeenCalled()
+    p.dispose()
   })
 })
