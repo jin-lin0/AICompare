@@ -305,6 +305,9 @@ function scroll() {
             <PhCopy />{{ pane.fusion ? '复制融合提问' : '复制本轮问题' }}
           </button>
           <button :disabled="!answer?.text" @click="copy(answer!.text)"><PhCopy />复制回答</button>
+          <button v-if="pane.canReread" @click="run(() => pane.reread())">
+            <PhArrowClockwise />重新读取回答
+          </button>
           <button v-if="!pane.fusion" :disabled="pane.inProgress" @click="emit('manual')">
             <PhPen />补录本轮回答
           </button>
@@ -420,7 +423,13 @@ function scroll() {
           查看官网
         </button>
         <button v-if="!pane.fusion" @click="emit('manual')">补录</button>
-        <button v-if="!answer.sent || pane.fusion" @click="emit('retry')">重试</button>
+        <button v-if="pane.canReread" @click="run(() => pane.reread())">重新读取</button>
+        <button
+          v-else-if="!answer.sent || (pane.fusion && !pane.readsTurns)"
+          @click="emit('retry')"
+        >
+          重试
+        </button>
       </div>
     </div>
   </section>

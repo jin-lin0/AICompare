@@ -245,3 +245,78 @@ describe('Gemini 官网', () => {
     p.dispose()
   })
 })
+
+describe('官网回答同步', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+  function tabPane(siteId: string) {
+    const p = new Pane(
+      builtin.find((s) => s.id === siteId)!,
+      true,
+      false,
+    )
+    p.useTab()
+    Object.assign(p.link, { tab: { id: 5 }, hasTab: true })
+    return p
+  }
+
+  it('ChatGPT 超过旧的二十秒时限仍可等待正文，跳转后通过原问题确认本轮', async () => {
+    const p = tabPane('gpt')
+    const start = Date.now()
+    vi.mocked(p.link.request).mockImplementation(async (action, _, question) => {
+      if (action === 'send') return {}
+      if (Date.now() - start < 25000) return { text: '', busy: false }
+      return question ? { text: '延迟回答' } : { needPrompt: true, busy: true }
+    })
+    const pending = p.send('turn', '原问题')
+    await vi.advanceTimersByTimeAsync(23500)
+    expect(p.inProgress).toBe(true)
+    vi.mocked(p.link.request)
+      .mockResolvedValueOnce({ needPrompt: true, busy: true })
+      .mockResolvedValue({ text: '延迟回答' })
+    await vi.advanceTimersByTimeAsync(5000)
+    await pending
+    expect(p.reply).toMatchObject({ stage: 'done', text: '延迟回答' })
+    expect(p.link.request).toHaveBeenCalledWith('read', 'turn', '原问题')
+  })
+
+  it('Grok 重新连接时保留已读内容，恢复后只用完整正文完成', async () => {
+    const p = tabPane('grok')
+    let sample: Result = { text: '第一段', busy: true }
+    vi.mocked(p.link.request).mockImplementation(async (action) =>
+      action === 'read' ? sample : {},
+    )
+    const pending = p.send('turn', '测试')
+    await vi.advanceTimersByTimeAsync(500)
+    sample = { text: '', busy: true }
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(p.reply).toMatchObject({ stage: 'generating', text: '第一段' })
+    sample = { text: '完整正文', busy: false }
+    await vi.advanceTimersByTimeAsync(2600)
+    await pending
+    expect(p.reply).toMatchObject({ stage: 'done', text: '完整正文' })
+  })
+
+  it.each(['gpt', 'grok'])(
+    '%s 超时后只读取原标签页，不重新发送，也不切换到其他会话',
+    async (id) => {
+      const p = tabPane(id)
+      const request = vi.mocked(p.link.request)
+      request.mockResolvedValue({ text: '', busy: false })
+      const pending = p.send('turn', '原问题')
+      await vi.advanceTimersByTimeAsync(60500)
+      await pending
+      expect(p.reply).toMatchObject({ stage: 'failed', sent: true })
+      expect(p.canReread).toBe(true)
+      request.mockResolvedValue({ text: '已完成的正文' })
+      const retry = p.reread()
+      await vi.advanceTimersByTimeAsync(4000)
+      await retry
+      expect(p.reply).toMatchObject({ stage: 'done', text: '已完成的正文' })
+      expect(request.mock.calls.filter(([action]) => action === 'send')).toHaveLength(1)
+      expect(p.link.openTab).toHaveBeenCalledTimes(1)
+      Object.assign(p.link, { tab: { id: 7 } })
+      expect(p.canReread).toBe(false)
+    },
+  )
+})

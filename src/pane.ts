@@ -21,6 +21,19 @@ export class Pane {
   revision = 0
   pairing = 0
   lastPrompt = ''
+  sourceTab?: number
+  get readsTurns() {
+    return this.site.id === 'grok' || this.site.id === 'gpt'
+  }
+  get canReread() {
+    return (
+      this.readsTurns &&
+      !this.inProgress &&
+      this.reply?.sent &&
+      !!this.sourceTab &&
+      this.link.tab?.id === this.sourceTab
+    )
+  }
   status = ''
   frameUrl = ''
   frameError = ''
@@ -227,6 +240,7 @@ export class Pane {
     this.frameUrl = ''
     this.frameError = ''
     this.lastPrompt = ''
+    this.sourceTab = undefined
     this.status = ''
     this.link = markRaw(new BrowserLink(this.site))
     this.mode = 'preparing'
@@ -282,36 +296,12 @@ export class Pane {
         if (cancelled()) return
       }
       this.status = ''
+      const source = this.link.tab?.id
       await this.link.request('send', id, question)
+      if (cancelled()) return
       item.sent = true
-      let changed = Date.now()
-      let sawBusy = false
-      // The per-round id and document endpoint prevent an older reply from being
-      // reused if a tab is reloaded, switched or a new round starts.
-      while (Date.now() - started < 360000) {
-        await wait(item.text ? 400 : 250)
-        if (session !== this.session) return
-        const result = await this.link.request('read', id)
-        if (session !== this.session) return
-        if (result.text !== item.text) {
-          changed = Date.now()
-          item.text = result.text || ''
-          item.stage = item.text ? 'generating' : 'waiting'
-        }
-        const idle = Date.now() - changed
-        if (!item.text && idle >= (result.busy ? 90000 : 20000))
-          throw Error('未读到回答，请查看官网或补录')
-        if (result.busy) {
-          sawBusy = true
-          if (item.text && idle >= 45000) throw Error('生成状态未更新，请查看官网')
-          continue
-        }
-        if (item.text && idle >= (sawBusy ? 1200 : 3000)) {
-          item.stage = 'done'
-          return
-        }
-      }
-      throw Error('未等到完整回答，请检查官网')
+      this.sourceTab = source
+      await this.receive(item, session)
     } catch (error) {
       if (session !== this.session) return
       item.error = message(error)
@@ -319,6 +309,69 @@ export class Pane {
     } finally {
       if (this.session === session) this.inProgress = false
     }
+  }
+  async reread() {
+    const item = this.reply
+    if (!this.canReread || !item) return
+    const session = this.session
+    this.inProgress = true
+    item.stage = 'waiting'
+    item.error = undefined
+    try {
+      await this.receive(item, session)
+    } catch (error) {
+      if (session !== this.session) return
+      item.error = message(error)
+      item.stage = 'failed'
+    } finally {
+      if (this.session === session) this.inProgress = false
+    }
+  }
+  async receive(item: Exchange, session: number) {
+    const started = Date.now()
+    let changed = started
+    let sawBusy = false
+    let reconnecting = 0
+    let needPrompt = false
+    while (Date.now() - started < 360000) {
+      await wait(item.text ? 400 : 250)
+      if (session !== this.session) return
+      let result
+      try {
+        // Never create a tab, refresh the page or submit a prompt on the read path.
+        result = needPrompt
+          ? await this.link.request('read', item.id, this.lastPrompt)
+          : await this.link.request('read', item.id)
+        reconnecting = 0
+      } catch (error) {
+        if (!this.readsTurns || !this.link.hasTab || !message(error).includes('网页连接中断'))
+          throw error
+        reconnecting ||= Date.now()
+        if (Date.now() - reconnecting >= 8000) throw error
+        continue
+      }
+      if (session !== this.session) return
+      needPrompt = !!result.needPrompt
+      const text = result.text || ''
+      if (text && text !== item.text) {
+        changed = Date.now()
+        item.text = text
+        item.stage = 'generating'
+      }
+      const idle = Date.now() - changed
+      if (!text && idle >= (result.busy ? 90000 : this.readsTurns ? 60000 : 20000))
+        throw Error(this.readsTurns ? '未读到本轮回答' : '未读到回答，请查看官网或补录')
+      if (result.busy) {
+        sawBusy = true
+        if (text && idle >= 45000) throw Error('生成状态未更新，请查看官网')
+        continue
+      }
+      if (text && idle >= (sawBusy ? 1200 : 3000)) {
+        item.stage = 'done'
+        return
+      }
+    }
+    throw Error('未等到完整回答，请检查官网')
   }
 }
 export function message(e: unknown) {

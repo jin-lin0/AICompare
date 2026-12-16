@@ -1,5 +1,6 @@
 import TurndownService from 'turndown'
 import type { Site } from '../model'
+import { readTurn, type Snapshot } from './turn'
 
 type Selectors = { input?: string; send?: string; answer: string }
 const sites: Record<string, Selectors> = {
@@ -442,7 +443,9 @@ export function answerNodes(site: Site) {
   }
   return []
 }
-export function snapshot(site: Site) {
+export function snapshot(site: Site): Snapshot {
+  if (!site.answer && (site.id === 'gpt' || site.id === 'grok'))
+    return readTurn(site.id, toMarkdown)
   const nodes = answerNodes(site)
   const last = nodes.at(-1)
   if (!last) return { count: 0, text: '' }

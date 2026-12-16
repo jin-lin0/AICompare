@@ -1,5 +1,6 @@
 import type { Command, Result, Site } from '../model'
 import { busy, blocker, editor, snapshot, submit } from './editor'
+import { hasReply, sameQuestion } from './turn'
 
 const root = chrome.runtime.getURL('')
 const parentOrigin = root.slice(0, -1)
@@ -61,13 +62,31 @@ async function handle(cmd: Command): Promise<Result> {
     }
     return {}
   }
-  if (!pending || cmd.id !== pending.id) return { error: '对话页面已刷新' }
+  const tracked = cmd.site.id === 'gpt' || cmd.site.id === 'grok'
+  if (!pending && tracked && cmd.action === 'read' && cmd.id) {
+    // A full navigation loses the isolated world's in-memory baseline. Only
+    // resume if the most recent user message proves this is still our turn.
+    if (!cmd.text) return { needPrompt: true, busy: true, url: location.href }
+    const latest = snapshot(cmd.site)
+    if (!latest.user) return { needPrompt: true, busy: true, url: location.href }
+    if (!sameQuestion(latest.user, cmd.text)) return { error: '官网会话与本轮问题不符' }
+    pending = {
+      id: cmd.id,
+      initial: { count: 0, text: '' },
+      site: cmd.site,
+      time: Date.now(),
+      text: cmd.text,
+    }
+  }
+  if (!pending || cmd.id !== pending.id || cmd.site.id !== pending.site.id)
+    return { error: '对话页面已刷新' }
   const { initial, site } = pending
   const current = snapshot(site)
-  const changed =
-    current.count > initial.count ||
-    (current.count === initial.count && current.text !== initial.text)
-  const generating = busy()
+  const changed = tracked
+    ? hasReply(initial, current, pending.text)
+    : current.count > initial.count ||
+      (current.count === initial.count && current.text !== initial.text)
+  const generating = busy() || !!current.waiting
   if (!changed && Date.now() - pending.time > 5000 && !generating) {
     const el = editor(site)
     if (

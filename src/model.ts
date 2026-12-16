@@ -116,6 +116,7 @@ export interface Result {
   ready?: boolean
   blocked?: string
   busy?: boolean
+  needPrompt?: boolean
   text?: string
   url?: string
 }
