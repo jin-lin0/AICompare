@@ -228,7 +228,7 @@ async function choose(s: Site, replace?: Pane) {
     await setTarget(s)
     if (merged.value && merged.value.site.id !== s.id) {
       forgetFusion()
-      toast('已选择 ' + s.name + '，点击融合生成总结')
+      toast('已选择 ' + s.name + '，点击生成总结')
     }
     return
   }
@@ -337,13 +337,13 @@ async function fuse() {
   const site = target.value
   locked.value = true
   try {
-    if (!(await access(site))) throw Error('请重新选择并授权融合网站')
+    if (!(await access(site))) throw Error('请重新选择并授权网站')
     forgetFusion()
     const panel = createPane(site, prefs.value.embedByDefault, true)
     merged.value = panel
     await nextTick()
     document.getElementById(panel.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    await panel.send(crypto.randomUUID(), prompt, '融合 · ' + round.question)
+    await panel.send(crypto.randomUUID(), prompt, round.question)
   } finally {
     locked.value = false
   }
@@ -489,18 +489,18 @@ function confirmReply() {
         <div class="combine">
           <button
             class="merge"
-            title="融合本轮回答"
+            title="总结本轮回答"
             :disabled="!previous || busy"
             @click="run(fuse)"
           >
-            <PhSparkle weight="fill" />{{ prefs.auto ? '自动融合' : '融合' }}
+            <PhSparkle weight="fill" />{{ prefs.auto ? '自动总结' : '总结' }}
           </button>
-          <Menu class="target" title="选择融合网站"
+          <Menu class="target" title="选择总结网站"
             ><template #button
               ><SiteIcon :id="target.id" /><span class="truncate">{{ target.name }}</span
               ><PhCaretDown class="tiny"
             /></template>
-            <button @click="settings = 'fusion'"><PhGearSix />融合设置</button>
+            <button @click="settings = 'fusion'"><PhGearSix />总结设置</button>
             <hr />
             <Choices
               :active="target.id"
@@ -539,7 +539,7 @@ function confirmReply() {
         (value) => {
           prefs.prompt = value
           settings = ''
-          toast('已保存融合提示词')
+          toast('已保存总结提示词')
         }
       "
     />

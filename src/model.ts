@@ -93,7 +93,7 @@ export function compose(prompt: string, round: Round, items: Source[]) {
     }
     return { 网站: site.name, 回答: reply.text.trim() }
   })
-  if (!answers.length) throw Error('还没有可融合的回答')
+  if (!answers.length) throw Error('还没有可总结的回答')
   return [
     prompt.trim() || defaultPrompt,
     '原始问题\n' + round.question,

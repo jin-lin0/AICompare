@@ -61,7 +61,7 @@ export class Pane {
     return this.messages.at(-1)
   }
   get name() {
-    return this.site.name + (this.fusion ? ' · 融合' : '')
+    return this.site.name + (this.fusion ? ' · 总结' : '')
   }
   async init(embed = this.native): Promise<void> {
     const session = this.session

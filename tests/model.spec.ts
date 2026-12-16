@@ -16,7 +16,7 @@ function completed(): Source[] {
     reply: { id: round.id, stage: 'done', question: round.question, text: 'answer ' + index },
   }))
 }
-describe('回答融合', () => {
+describe('回答总结', () => {
   it('按发送顺序保留所有回答、问题和提示词，排除未选择的网站', () => {
     const items = completed().reverse()
     const other = { ...items[0], site: builtin[2] }
@@ -93,7 +93,7 @@ it('统一新建默认不再确认，可以在通用设置中启用', () => {
   expect(preferences({ confirmReset: true }).confirmReset).toBe(true)
 })
 
-it('保存网站顺序和融合面板位置', () => {
+it('保存网站顺序和总结面板位置', () => {
   const { active, fusionPosition } = preferences({
     active: ['zhipu', 'gemini', 'kimi'],
     fusionPosition: 0,

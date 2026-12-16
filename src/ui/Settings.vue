@@ -38,7 +38,7 @@ const form = ref<Site>({ name: '', id: '', url: '' })
 const error = ref('')
 const pages = [
   ['general', '通用'],
-  ['fusion', '回答融合'],
+  ['fusion', '回答总结'],
   ['sites', '自定义网站'],
 ]
 const navigate = (id: string) => {
@@ -122,7 +122,7 @@ onMounted(() => dialog.value?.showModal())
       </div>
       <div v-if="section === 'fusion'" class="options">
         <div class="line">
-          融合网站<Menu class="soft"
+          总结网站<Menu class="soft"
             ><template #button
               ><SiteIcon :id="target.id" />{{ target.name }}<PhCaretDown
             /></template>
@@ -135,14 +135,14 @@ onMounted(() => dialog.value?.showModal())
           </Menu>
         </div>
         <label
-          >回答完成后自动融合<input
+          >回答完成后自动总结<input
             type="checkbox"
             role="switch"
             :checked="prefs.auto"
             @change="emit('options', { auto: !prefs.auto })"
         /></label>
         <div class="line">
-          <label for="prompt">融合提示词</label
+          <label for="prompt">总结提示词</label
           ><button class="ghost" @click="prompt = defaultPrompt">
             <PhArrowCounterClockwise />恢复默认
           </button>

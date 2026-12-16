@@ -171,13 +171,13 @@ function scroll() {
       </button>
       <Menu
         class="site-button"
-        :title="pane.fusion ? '融合网站' : '切换网站'"
+        :title="pane.fusion ? '总结网站' : '切换网站'"
         :disabled="pane.inProgress"
       >
         <template #button
           ><SiteIcon :id="pane.site.id" /><strong class="truncate">{{ pane.site.name }}</strong>
           <PhCaretDown v-if="!pane.fusion" /><span v-else class="tag"
-            ><PhSparkle weight="fill" />融合</span
+            ><PhSparkle weight="fill" />总结</span
           ></template
         >
         <Choices
@@ -302,7 +302,7 @@ function scroll() {
           </template>
           <hr />
           <button v-if="pane.lastPrompt" @click="copy(pane.lastPrompt)">
-            <PhCopy />{{ pane.fusion ? '复制融合提问' : '复制本轮问题' }}
+            <PhCopy />{{ pane.fusion ? '复制总结提问' : '复制本轮问题' }}
           </button>
           <button :disabled="!answer?.text" @click="copy(answer!.text)"><PhCopy />复制回答</button>
           <button v-if="pane.canReread" @click="run(() => pane.reread())">

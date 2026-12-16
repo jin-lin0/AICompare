@@ -161,7 +161,7 @@ describe('受限网站的会话选择', () => {
     },
   )
 
-  it('只有一个智谱会话时原地连接，新建和融合不沿用原会话', async () => {
+  it('只有一个智谱会话时原地连接，新建和总结不沿用原会话', async () => {
     const p = new Pane(zhipu, true, false)
     vi.mocked(p.link.availableTabs).mockResolvedValue([first])
     await p.init()
