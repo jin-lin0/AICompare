@@ -11,6 +11,10 @@ const chats: Record<string, RegExp> = {
   claude: /^\/(?:new|chat\/[^/]+)\/?$/,
 }
 
+export function isGptConversation(site: Site, path?: string) {
+  return site.id === 'gpt' && !!path && path !== '/' && chats.gpt.test(path)
+}
+
 export function supportsTabs(site: Site) {
   return Object.hasOwn(chats, site.id)
 }

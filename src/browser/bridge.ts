@@ -1,6 +1,6 @@
 import type { Command, Result, Site } from '../model'
 import { busy, blocker, editor, snapshot, submit } from './editor'
-import { hasReply, sameQuestion } from './turn'
+import { hasReply, readIssue, sameQuestion, type Snapshot } from './turn'
 
 const root = chrome.runtime.getURL('')
 const parentOrigin = root.slice(0, -1)
@@ -26,6 +26,9 @@ if (window !== window.top) {
 let pending:
   | { id: string; initial: ReturnType<typeof snapshot>; site: Site; time: number; text: string }
   | undefined
+function generating(current: Snapshot) {
+  return !!current.waiting || (!current.complete && busy())
+}
 let sending = false
 async function handle(cmd: Command): Promise<Result> {
   if (location.origin !== new URL(cmd.site.url).origin) return { error: '网页地址已变更' }
@@ -47,6 +50,22 @@ async function handle(cmd: Command): Promise<Result> {
       url: location.href,
       busy: busy(),
     }
+  if (cmd.action === 'latest') {
+    // An explicit selection can recover a completed turn after the workspace reopens.
+    // It must not change the pending send or read from a different conversation.
+    if (
+      window !== window.top ||
+      cmd.site.id !== 'gpt' ||
+      !/^\/c\/[^/]+\/?$/.test(location.pathname) ||
+      cmd.path !== location.pathname
+    )
+      return { error: '会话已切换，请重新选择标签页' }
+    const current = snapshot(cmd.site)
+    if (!current.user) return { error: '未识别到官网问题' }
+    if (!current.text) return { error: readIssue(current) }
+    if (generating(current)) return { error: '官网仍在生成回答' }
+    return { question: current.user, text: current.text, url: location.href }
+  }
   if (cmd.action === 'send') {
     if (cmd.path && cmd.path !== location.pathname) return { error: '会话已切换，请重新选择标签页' }
     const input = editor(cmd.site)
@@ -68,7 +87,8 @@ async function handle(cmd: Command): Promise<Result> {
     // resume if the most recent user message proves this is still our turn.
     if (!cmd.text) return { needPrompt: true, busy: true, url: location.href }
     const latest = snapshot(cmd.site)
-    if (!latest.user) return { needPrompt: true, busy: true, url: location.href }
+    if (!latest.user)
+      return { needPrompt: true, busy: true, readIssue: '未识别到官网问题', url: location.href }
     if (!sameQuestion(latest.user, cmd.text)) return { error: '官网会话与本轮问题不符' }
     pending = {
       id: cmd.id,
@@ -86,8 +106,8 @@ async function handle(cmd: Command): Promise<Result> {
     ? hasReply(initial, current, pending.text)
     : current.count > initial.count ||
       (current.count === initial.count && current.text !== initial.text)
-  const generating = busy() || !!current.waiting
-  if (!changed && Date.now() - pending.time > 5000 && !generating) {
+  const isBusy = generating(current)
+  if (!changed && Date.now() - pending.time > 5000 && !isBusy) {
     const el = editor(site)
     if (
       el &&
@@ -96,7 +116,12 @@ async function handle(cmd: Command): Promise<Result> {
     )
       return { error: '官网未提交，请检查输入框' }
   }
-  return { text: changed ? current.text : '', busy: generating, url: location.href }
+  return {
+    text: changed ? current.text : '',
+    busy: isBusy,
+    readIssue: !changed && site.id === 'gpt' ? readIssue(current, pending.text) : undefined,
+    url: location.href,
+  }
 }
 type Probe = { kind: 'compare:probe'; panel: string; key: string }
 // Registration can race an in-place connection to an already open tab.

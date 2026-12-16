@@ -1,6 +1,6 @@
 import { markRaw, reactive, type Raw } from 'vue'
 import { BrowserLink, register, pair, requestAccess, prepareFrame } from './browser/link'
-import { canAutoConnect, supportsTabs, type TabChoice } from './browser/tabs'
+import { canAutoConnect, supportsTabs, isGptConversation, type TabChoice } from './browser/tabs'
 import type { Site, Exchange } from './model'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -24,6 +24,14 @@ export class Pane {
   sourceTab?: number
   get readsTurns() {
     return this.site.id === 'grok' || this.site.id === 'gpt'
+  }
+  get canReadLatest() {
+    return (
+      this.tabMode &&
+      !this.fusion &&
+      !this.messages.length &&
+      isGptConversation(this.site, this.link.tab?.path)
+    )
   }
   get canReread() {
     return (
@@ -247,9 +255,10 @@ export class Pane {
     void this.init()
   }
   stopWaiting() {
-    if (!this.reply || !this.inProgress) return
+    if (!this.inProgress) return
     this.session++
     this.inProgress = false
+    if (!this.reply) return
     this.reply.stage = 'failed'
     this.reply.error = '已停止等待'
   }
@@ -310,6 +319,22 @@ export class Pane {
       if (this.session === session) this.inProgress = false
     }
   }
+  async readLatest() {
+    if (!this.canReadLatest || this.inProgress || this.connecting) return
+    const session = this.session
+    const tab = this.link.tab
+    this.inProgress = true
+    try {
+      const { question, text } = await this.link.request('latest')
+      if (this.session !== session || this.link.tab !== tab) return
+      if (!question || !text) throw Error('未读到官网问答')
+      // Keep manual imports separate from active comparisons and automatic summaries.
+      this.messages.push({ id: crypto.randomUUID(), question, text, stage: 'done' })
+      this.lastPrompt = question
+    } finally {
+      if (this.session === session) this.inProgress = false
+    }
+  }
   async reread() {
     const item = this.reply
     if (!this.canReread || !item) return
@@ -360,7 +385,9 @@ export class Pane {
       }
       const idle = Date.now() - changed
       if (!text && idle >= (result.busy ? 90000 : this.readsTurns ? 60000 : 20000))
-        throw Error(this.readsTurns ? '未读到本轮回答' : '未读到回答，请查看官网或补录')
+        throw Error(
+          result.readIssue || (this.readsTurns ? '未读到本轮回答' : '未读到回答，请查看官网或补录'),
+        )
       if (result.busy) {
         sawBusy = true
         if (text && idle >= 45000) throw Error('生成状态未更新，请查看官网')

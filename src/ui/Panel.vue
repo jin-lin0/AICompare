@@ -361,6 +361,7 @@ function scroll() {
                 查看官网
               </button>
             </template>
+            <template v-else-if="m.sent && pane.site.id === 'gpt'">正在读取回答</template>
           </div>
           <span class="red" v-if="m.error && m !== answer">{{ m.error }}</span>
         </article>
@@ -384,6 +385,14 @@ function scroll() {
         <span v-else-if="pane.tabControls && pane.link.tab?.path" class="truncate tab-title">{{
           pane.link.tab.title
         }}</span>
+        <button
+          v-if="pane.canReadLatest"
+          class="soft"
+          :disabled="pane.inProgress || pane.connecting"
+          @click="run(() => pane.readLatest())"
+        >
+          <PhArrowClockwise />读取最新回答
+        </button>
         <button
           v-if="pane.tabMode"
           class="soft"

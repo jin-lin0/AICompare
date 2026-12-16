@@ -260,6 +260,45 @@ describe('官网回答同步', () => {
     return p
   }
 
+  it('ChatGPT 显示读取失败的具体原因，保留原标签页的重新读取入口', async () => {
+    const p = tabPane('gpt')
+    vi.mocked(p.link.request).mockResolvedValue({ readIssue: '官网问题与本轮不符', busy: false })
+    const pending = p.send('turn', '新问题')
+    await vi.advanceTimersByTimeAsync(61000)
+    await pending
+    expect(p.reply).toMatchObject({ error: '官网问题与本轮不符', stage: 'failed' })
+    expect(p.canReread).toBe(true)
+    expect(p.canReadLatest).toBe(false)
+  })
+
+  it('只在选定的 ChatGPT 对话页读取最新一轮，不打开新页或重新提问', async () => {
+    const p = tabPane('gpt')
+    Object.assign(p.link, { tab: { id: 5, path: '/' } })
+    await p.readLatest()
+    expect(p.link.request).not.toHaveBeenCalled()
+    Object.assign(p.link, { tab: { id: 5, path: '/c/test' } })
+    expect(p.canReadLatest).toBe(true)
+    vi.mocked(p.link.request).mockResolvedValue({ question: '已有问题', text: '已有回答' })
+    await p.readLatest()
+    await p.readLatest()
+    expect(vi.mocked(p.link.request).mock.calls).toEqual([['latest']])
+    expect(p.link.openTab).not.toHaveBeenCalled()
+    expect(p.reply).toMatchObject({ question: '已有问题', text: '已有回答', stage: 'done' })
+    expect(p.canReadLatest).toBe(false)
+    expect(p.canReread).toBeFalsy()
+  })
+
+  it('停止读取后忽略迟到的官网问答', async () => {
+    const p = tabPane('gpt')
+    Object.assign(p.link, { tab: { id: 5, path: '/c/test' } })
+    vi.mocked(p.link.request).mockResolvedValue({ question: '旧问题', text: '旧回答' })
+    const read = p.readLatest()
+    p.stopWaiting()
+    await read
+    expect(p.messages).toEqual([])
+    expect(p.inProgress).toBe(false)
+  })
+
   it('ChatGPT 超过旧的二十秒时限仍可等待正文，跳转后通过原问题确认本轮', async () => {
     const p = tabPane('gpt')
     const start = Date.now()

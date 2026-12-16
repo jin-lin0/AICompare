@@ -102,7 +102,7 @@ export function compose(prompt: string, round: Round, items: Source[]) {
   ].join('\n\n')
 }
 
-export type Action = 'send' | 'read' | 'ping' | 'location' | 'refresh'
+export type Action = 'send' | 'read' | 'latest' | 'ping' | 'location' | 'refresh'
 export interface Command {
   kind: 'compare'
   action: Action
@@ -117,6 +117,8 @@ export interface Result {
   blocked?: string
   busy?: boolean
   needPrompt?: boolean
+  readIssue?: string
+  question?: string
   text?: string
   url?: string
 }

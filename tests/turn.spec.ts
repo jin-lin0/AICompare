@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { builtin } from '../src/model'
 import { snapshot } from '../src/browser/editor'
 import { hasReply } from '../src/browser/turn'
@@ -104,4 +104,45 @@ it('Grok 没有角色标记的页面优先读取消息正文，忽略页面末�
   document.body.innerHTML =
     '<main><div class="response-content-markdown">真实回答</div><div class="markdown-body"><h3>Grok</h3><p>重新连接...</p></div></main>'
   expect(snapshot(grok)).toMatchObject({ text: '真实回答', waiting: false })
+})
+
+describe('ChatGPT 的对话正文', () => {
+  it.each(['assistant', 'a'])('识别新版消息标记 %s 与没有 markdown 类的正文', (role) => {
+    document.body.innerHTML = `<main><section data-turn-key="new">
+      <div data-chatgpt-search-unit-key="new:0:user">
+        <h4 data-conversation-role="user">你说：</h4>
+        <div data-user-message-bubble="true">测试问题</div>
+        <button>复制</button>
+      </div>
+      <div data-chatgpt-search-unit-key="new:2:${role}" data-chatgpt-search-message-ids="answer-1">
+        <h4 data-conversation-role="assistant">ChatGPT 说：</h4>
+        <div data-markdown-text-style="assistant-message"><p>真正的正文</p></div>
+        <div>回答操作菜单</div>
+      </div>
+    </section></main>`
+    const current = snapshot(gpt)
+    expect(current).toMatchObject({ user: '测试问题', text: '真正的正文', waiting: false })
+    expect(hasReply({ count: 0, text: '' }, current, '测试问题')).toBe(true)
+  })
+
+  it('只有说话人标题和新正文时，跳过隐藏的旧回答与等待提示', () => {
+    document.body.innerHTML = `<main>
+      <div hidden data-message-author-role="assistant">旧回答</div>
+      <div data-user-message-bubble="true">新问题</div>
+      <h4 data-conversation-role="assistant">ChatGPT 说：</h4>
+      <div data-markdown-text-style="assistant-message">只有正文</div>
+      <aside><div data-markdown-text-style="assistant-message">侧栏</div></aside>
+    </main>`
+    expect(snapshot(gpt).text).toBe('只有正文')
+  })
+
+  it('回答已结束时忽略页面残留的忙碌样式，不收录辅助标题和复制按钮', () => {
+    document.body.innerHTML = `<main><section data-talvt-turn-state="complete" data-turn-key="turn">
+      <div data-turn="user"><h4 data-conversation-role="user">你说：</h4><div>问题文字</div></div>
+      <div data-turn="assistant"><h4 data-conversation-role="assistant">ChatGPT 说：</h4>
+        <div class="result-streaming" data-markdown-text-style="assistant-message">最终答案</div>
+      </div><button data-testid="copy-turn-action-button">复制</button>
+    </section></main>`
+    expect(snapshot(gpt)).toMatchObject({ user: '问题文字', text: '最终答案', waiting: false })
+  })
 })

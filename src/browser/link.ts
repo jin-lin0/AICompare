@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue'
-import { canContinue, connectTab, findTabs, type TabChoice } from './tabs'
+import { canContinue, connectTab, findTabs, isGptConversation, type TabChoice } from './tabs'
 import type { Command, Result, Site } from '../model'
 import { pattern } from '../model'
 
@@ -303,7 +303,13 @@ export class BrowserLink {
     if (!this.end || this.closed) throw new Error('网页未连接')
     const { tabId, documentId } = this.end
     const cmd: Command = { kind: 'compare', site: { ...this.site }, action, id, text }
-    if (!documentId && action === 'send' && this.tab?.path) cmd.path = this.tab.path
+    if (
+      action === 'latest' &&
+      (documentId || this.tab?.id !== tabId || !isGptConversation(this.site, this.tab.path))
+    )
+      throw Error('请先选择 ChatGPT 对话标签页')
+    if (!documentId && (action === 'send' || action === 'latest') && this.tab?.path)
+      cmd.path = this.tab.path
     const result: Result | undefined = await chrome.tabs
       .sendMessage(tabId, cmd, documentId ? { documentId } : { frameId: 0 })
       .catch(() => {
@@ -311,7 +317,12 @@ export class BrowserLink {
       })
     if (!result || result.error) throw new Error(result?.error || '网站未响应')
     // New chats can acquire a conversation path on the first reply.
-    if (action === 'read' && result.url && this.tab?.path && this.tab.id === tabId) {
+    if (
+      (action === 'read' || action === 'latest') &&
+      result.url &&
+      this.tab?.path &&
+      this.tab.id === tabId
+    ) {
       const url = new URL(result.url)
       if (
         url.origin !== new URL(this.site.url).origin ||

@@ -5,6 +5,7 @@ export interface Snapshot {
   user?: string
   userKey?: string
   waiting?: boolean
+  complete?: boolean
 }
 
 const commonUser =
@@ -15,18 +16,34 @@ const ignored =
   'nav,aside,form,[contenteditable=true],[hidden],[aria-hidden=true],[inert],.thinking-container,[data-testid*="thinking"],[data-testid*="reasoning"]'
 const chromeElements =
   ignored +
-  ',button,[role=button],[role=toolbar],.sr-only,.visually-hidden,.loading-dots,svg,script,style'
+  ',button,[role=button],[role=toolbar],.sr-only,.visually-hidden,.loading-dots,svg,script,style,h4[data-conversation-role],h5[data-conversation-role]'
 const status =
   /^(?:grok\s*)?(?:正在重新连接|重新连接中?|正在重连|重连中|连接中|正在连接|正在思考|思考中|加载中|正在生成|正在搜索|reconnecting|connecting|loading|thinking|generating|searching)[.…。\s]*$/i
 
+const gptBody = '[data-markdown-text-style="assistant-message"]'
+const gptKey = (role: 'user' | 'assistant') =>
+  ['data-content-search-unit-key', 'data-chatgpt-search-unit-key']
+    .flatMap((attr) => [`[${attr}$=":${role}"]`, `[${attr}$=":${role[0]}"]`])
+    .join(',')
+
 const selectors = {
   gpt: {
-    user: commonUser + ',[data-content-search-unit-key$=":user"],[data-user-message-bubble="true"]',
-    assistant:
-      commonAssistant +
-      ',[data-content-search-unit-key$=":assistant"],[data-assistant-message-bubble="true"]',
+    user: [
+      commonUser,
+      gptKey('user'),
+      '[data-user-message-bubble="true"]',
+      'div[data-conversation-role="user"]',
+    ].join(','),
+    assistant: [
+      commonAssistant,
+      gptKey('assistant'),
+      '[data-assistant-message-bubble="true"]',
+      'div[data-conversation-role="assistant"]',
+      gptBody,
+    ].join(','),
     content:
-      '.markdown,.markdown-body,.prose,[data-message-content],[data-testid="message-content"]',
+      gptBody +
+      ',.markdown,.markdown-body,.prose,[data-message-content],[data-testid="message-content"]',
     fallback: [
       '[data-turn-key] .markdown,[data-turn-key] .prose,[data-testid^="conversation-turn-"] .markdown',
       'main .markdown,main .markdown-body',
@@ -57,10 +74,13 @@ export function sameQuestion(a: string | undefined, b: string) {
 
 function key(node?: HTMLElement) {
   const el = node?.closest(
-    '[data-message-id],[data-content-search-unit-key],[data-turn-key],[id^="response-"],[data-testid^="conversation-turn-"]',
+    '[data-message-id],[data-chatgpt-selection-message-id],[data-chatgpt-search-message-ids],[data-chatgpt-search-unit-key],[data-content-search-unit-key],[data-turn-key],[id^="response-"],[data-testid^="conversation-turn-"]',
   )
   return (
     el?.getAttribute('data-message-id') ||
+    el?.getAttribute('data-chatgpt-selection-message-id') ||
+    el?.getAttribute('data-chatgpt-search-message-ids') ||
+    el?.getAttribute('data-chatgpt-search-unit-key') ||
     el?.getAttribute('data-content-search-unit-key') ||
     el?.getAttribute('data-turn-key') ||
     el?.id ||
@@ -94,7 +114,14 @@ function outermost(root: Document | HTMLElement, selector: string) {
 // turns while a new answer streams, so message counts alone are not reliable.
 export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) => string): Snapshot {
   const s = selectors[id]
-  const users = outermost(document, s.user)
+  // The sidebar and dialogs may contain previews of unrelated conversations.
+  const thread =
+    id === 'gpt'
+      ? document.querySelector<HTMLElement>('[data-thread-find-target="conversation"]') ||
+        document.querySelector<HTMLElement>('main') ||
+        document
+      : document
+  const users = outermost(thread, s.user)
   const question = users.at(-1)
   const bubble =
     question?.querySelector<HTMLElement>(
@@ -106,7 +133,7 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
     (!question ||
       (!node.contains(question) &&
         !!(question.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
-  const replies = outermost(document, s.assistant).filter((node) => !node.closest(s.user))
+  const replies = outermost(thread, s.assistant).filter((node) => !node.closest(s.user))
   const last = replies.at(-1)
   const candidate = last && afterQuestion(last) ? last : undefined
   // Legacy pages sometimes expose only the rendered Markdown. Never match a
@@ -114,7 +141,7 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
   let fallback: HTMLElement[] = []
   if (!candidate) {
     for (const selector of s.fallback) {
-      fallback = outermost(document, selector).filter(afterQuestion)
+      fallback = outermost(thread, selector).filter(afterQuestion)
       if (fallback.length) break
     }
   }
@@ -126,6 +153,7 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
     key: key(root),
   }
   if (!root) return { ...base, text: '', waiting: !!question }
+  const complete = id === 'gpt' && !!root.closest('[data-talvt-turn-state="complete"]')
   const copy = clean(root)
   let statusOnly = false
   const waiting =
@@ -140,7 +168,9 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
       el.remove()
     }
   }
-  const parts = copy.matches(s.content) ? [] : outermost(copy, s.content)
+  const body =
+    id === 'gpt' && (copy.matches(gptBody) || copy.querySelector(gptBody)) ? gptBody : s.content
+  const parts = copy.matches(body) ? [] : outermost(copy, body)
   const text = (parts.length ? parts : [copy]).map(markdown).filter(Boolean).join('\n\n')
   const plain = text.replace(/[*_#]/g, '').trim()
   if (
@@ -149,7 +179,14 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
     (!candidate && sameQuestion(plain, user || ''))
   )
     return { ...base, text: '', waiting: true }
-  return { ...base, text, waiting: waiting || !text }
+  return { ...base, text, complete, waiting: !text || (waiting && !complete) }
+}
+
+export function readIssue(current: Snapshot, question?: string) {
+  if (current.user && question && !sameQuestion(current.user, question)) return '官网问题与本轮不符'
+  if (current.text) return '仍是上一轮回答'
+  if (current.key || current.complete) return '未识别到回答正文'
+  return current.user ? '未找到本轮回答区域' : '未识别到官网对话'
 }
 
 export function hasReply(initial: Snapshot, current: Snapshot, question: string) {
