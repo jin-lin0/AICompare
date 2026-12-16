@@ -35,12 +35,14 @@ describe('网页输入', () => {
   it('已有草稿时不覆盖、不点击', async () => {
     document.body.innerHTML = '<textarea id="chat-input">草稿</textarea>'
     const field = editor(site('deepseek')) as HTMLTextAreaElement
-    await expect(fill(field, '另一个问题')).rejects.toThrow('草稿')
+    await expect(fill(field, '另一个问题', site('deepseek'))).rejects.toThrow('草稿')
     expect(field.value).toBe('草稿')
   })
   it('生成过程中拒绝新的输入', async () => {
     document.body.innerHTML = '<textarea></textarea><button data-testid="stop-button"></button>'
-    await expect(fill(document.querySelector('textarea')!, '第二问')).rejects.toThrow('正在生成')
+    await expect(
+      fill(document.querySelector('textarea')!, '第二问', site('deepseek')),
+    ).rejects.toThrow('正在生成')
   })
   it('指定的自定义选择器失效时不改填其他表单', () => {
     document.body.innerHTML = '<textarea></textarea><div class="markdown">其他文字</div>'

@@ -26,8 +26,8 @@ if (window !== window.top) {
 let pending:
   | { id: string; initial: ReturnType<typeof snapshot>; site: Site; time: number; text: string }
   | undefined
-function generating(current: Snapshot) {
-  return !!current.waiting || (!current.complete && busy())
+function generating(current: Snapshot, site: Site) {
+  return !!current.waiting || (!current.complete && busy(site))
 }
 let sending = false
 async function handle(cmd: Command): Promise<Result> {
@@ -37,6 +37,16 @@ async function handle(cmd: Command): Promise<Result> {
   if (cmd.action === 'refresh') {
     setTimeout(() => location.reload(), 0)
     return {}
+  }
+  if (cmd.action === 'inspect') {
+    if (cmd.path && cmd.path !== location.pathname) return { error: '会话已切换，请重新选择标签页' }
+    const counts = Object.fromEntries(
+      Object.entries(cmd.selectors || {}).map(([key, css]) => [
+        key,
+        document.querySelectorAll(css).length,
+      ]),
+    )
+    return { counts }
   }
   const message = blocker(cmd.site)
   if (message) {
@@ -48,7 +58,7 @@ async function handle(cmd: Command): Promise<Result> {
     return {
       ready: document.readyState !== 'loading' && !!editor(cmd.site),
       url: location.href,
-      busy: busy(),
+      busy: busy(cmd.site),
     }
   if (cmd.action === 'latest') {
     // An explicit selection can recover a completed turn after the workspace reopens.
@@ -63,7 +73,7 @@ async function handle(cmd: Command): Promise<Result> {
     const current = snapshot(cmd.site)
     if (!current.user) return { error: '未识别到官网问题' }
     if (!current.text) return { error: readIssue(current) }
-    if (generating(current)) return { error: '官网仍在生成回答' }
+    if (generating(current, cmd.site)) return { error: '官网仍在生成回答' }
     return { question: current.user, text: current.text, url: location.href }
   }
   if (cmd.action === 'send') {
@@ -100,13 +110,23 @@ async function handle(cmd: Command): Promise<Result> {
   }
   if (!pending || cmd.id !== pending.id || cmd.site.id !== pending.site.id)
     return { error: '对话页面已刷新' }
-  const { initial, site } = pending
+  const { initial } = pending
+  const site = tracked ? cmd.site : pending.site
   const current = snapshot(site)
+  // A changed selector may match a different previous reply. Require the prompt when re-reading.
+  if (
+    tracked &&
+    (site.answer !== pending.site.answer ||
+      site.content !== pending.site.content ||
+      site.question !== pending.site.question) &&
+    !sameQuestion(current.user, pending.text)
+  )
+    return { error: current.user ? '官网问题与本轮不符' : '未识别到官网问题' }
   const changed = tracked
     ? hasReply(initial, current, pending.text)
     : current.count > initial.count ||
       (current.count === initial.count && current.text !== initial.text)
-  const isBusy = generating(current)
+  const isBusy = generating(current, site)
   if (!changed && Date.now() - pending.time > 5000 && !isBusy) {
     const el = editor(site)
     if (

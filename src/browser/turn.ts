@@ -1,3 +1,4 @@
+import type { Site } from '../model'
 export interface Snapshot {
   count: number
   text: string
@@ -8,10 +9,6 @@ export interface Snapshot {
   complete?: boolean
 }
 
-const commonUser =
-  '[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"],[data-role="user"],[data-testid="user-message"]'
-const commonAssistant =
-  '[data-message-author-role="assistant"],[data-message-role="assistant"],[data-turn="assistant"],[data-role="assistant"],[data-testid="assistant-message"],.assistant-message'
 const ignored =
   'nav,aside,form,[contenteditable=true],[hidden],[aria-hidden=true],[inert],.thinking-container,[data-testid*="thinking"],[data-testid*="reasoning"]'
 const chromeElements =
@@ -20,47 +17,11 @@ const chromeElements =
 const status =
   /^(?:grok\s*)?(?:正在重新连接|重新连接中?|正在重连|重连中|连接中|正在连接|正在思考|思考中|加载中|正在生成|正在搜索|reconnecting|connecting|loading|thinking|generating|searching)[.…。\s]*$/i
 
-const gptBody = '[data-markdown-text-style="assistant-message"]'
-const gptKey = (role: 'user' | 'assistant') =>
-  ['data-content-search-unit-key', 'data-chatgpt-search-unit-key']
-    .flatMap((attr) => [`[${attr}$=":${role}"]`, `[${attr}$=":${role[0]}"]`])
-    .join(',')
-
-const selectors = {
-  gpt: {
-    user: [
-      commonUser,
-      gptKey('user'),
-      '[data-user-message-bubble="true"]',
-      'div[data-conversation-role="user"]',
-    ].join(','),
-    assistant: [
-      commonAssistant,
-      gptKey('assistant'),
-      '[data-assistant-message-bubble="true"]',
-      'div[data-conversation-role="assistant"]',
-      gptBody,
-    ].join(','),
-    content:
-      gptBody +
-      ',.markdown,.markdown-body,.prose,[data-message-content],[data-testid="message-content"]',
-    fallback: [
-      '[data-turn-key] .markdown,[data-turn-key] .prose,[data-testid^="conversation-turn-"] .markdown',
-      'main .markdown,main .markdown-body',
-    ],
-  },
-  grok: {
-    user:
-      commonUser +
-      ',.message-bubble.user,.message-bubble[aria-label="You" i],.message-bubble[aria-label="你"],.message-bubble[aria-label="我"]',
-    assistant: commonAssistant + ',.message-bubble[aria-label^="Grok" i]',
-    content: '.response-content-markdown,.markdown,.markdown-body,[data-testid="message-content"]',
-    fallback: [
-      '.response-content-markdown',
-      '.message-bubble:not(.user) .markdown',
-      'main .markdown-body',
-    ],
-  },
+// A user CSS selector is always one expression, including multiline selectors.
+// Never try unrelated fallback elements when an explicit selector stops matching.
+export function selectorGroups(site: Site, key: 'input' | 'send' | 'answer' | 'content'): string[] {
+  const override = site[key]
+  return override ? [override] : site.defaults?.[key]?.split(',\n') || []
 }
 
 export function sameQuestion(a: string | undefined, b: string) {
@@ -112,8 +73,11 @@ function outermost(root: Document | HTMLElement, selector: string) {
 
 // Anchor the reply to the last user turn. The virtualized list may remove older
 // turns while a new answer streams, so message counts alone are not reliable.
-export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) => string): Snapshot {
-  const s = selectors[id]
+export function readTurn(site: Site, markdown: (element: HTMLElement) => string): Snapshot {
+  const { id, defaults } = site
+  const userSelector = site.question || defaults?.question
+  const [assistant, ...fallbacks] = selectorGroups(site, 'answer')
+  if (!userSelector || !assistant) return { count: 0, text: '' }
   // The sidebar and dialogs may contain previews of unrelated conversations.
   const thread =
     id === 'gpt'
@@ -121,26 +85,27 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
         document.querySelector<HTMLElement>('main') ||
         document
       : document
-  const users = outermost(thread, s.user)
+  const users = outermost(thread, userSelector)
   const question = users.at(-1)
   const bubble =
     question?.querySelector<HTMLElement>(
       '[data-user-message-bubble=true],.response-content-markdown',
     ) || question
   const user = bubble ? questionText(bubble) : undefined
+  if (site.question && !user) return { count: 0, text: '' }
   const afterQuestion = (node: HTMLElement) =>
-    !node.closest(s.user) &&
+    !node.closest(userSelector) &&
     (!question ||
       (!node.contains(question) &&
         !!(question.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
-  const replies = outermost(thread, s.assistant).filter((node) => !node.closest(s.user))
+  const replies = outermost(thread, assistant).filter((node) => !node.closest(userSelector))
   const last = replies.at(-1)
   const candidate = last && afterQuestion(last) ? last : undefined
   // Legacy pages sometimes expose only the rendered Markdown. Never match a
   // generic page-wide status panel when an actual assistant turn exists.
   let fallback: HTMLElement[] = []
   if (!candidate) {
-    for (const selector of s.fallback) {
+    for (const selector of fallbacks) {
       fallback = outermost(thread, selector).filter(afterQuestion)
       if (fallback.length) break
     }
@@ -153,12 +118,16 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
     key: key(root),
   }
   if (!root) return { ...base, text: '', waiting: !!question }
-  const complete = id === 'gpt' && !!root.closest('[data-talvt-turn-state="complete"]')
+  const done = site.complete || defaults?.complete
+  const complete = !!done && !!(root.closest(done) || root.querySelector(done))
   const copy = clean(root)
   let statusOnly = false
+  const streaming = site.streaming || defaults?.streaming
   const waiting =
-    root.matches('[aria-busy=true],[data-streaming=true],.result-streaming') ||
-    !!copy.querySelector('[aria-busy=true],[data-streaming=true],.result-streaming')
+    !!streaming &&
+    (site.streaming
+      ? !!(root.closest(streaming) || root.querySelector(streaming))
+      : !!(root.matches(streaming) || copy.querySelector(streaming)))
   for (const el of copy.querySelectorAll(
     '[role=status],[role=alert],.loading-text,p,span,h1,h2,h3,h4,strong',
   )) {
@@ -168,10 +137,25 @@ export function readTurn(id: 'gpt' | 'grok', markdown: (element: HTMLElement) =>
       el.remove()
     }
   }
-  const body =
-    id === 'gpt' && (copy.matches(gptBody) || copy.querySelector(gptBody)) ? gptBody : s.content
-  const parts = copy.matches(body) ? [] : outermost(copy, body)
-  const text = (parts.length ? parts : [copy]).map(markdown).filter(Boolean).join('\n\n')
+  // Resolve user CSS on the live tree, so ancestor combinators also work.
+  // Defaults operate on the cleaned copy to omit status messages and controls.
+  let parts: HTMLElement[] = []
+  for (const selector of selectorGroups(site, 'content')) {
+    const source = site.content ? root : copy
+    if (source.matches(selector)) {
+      parts = [copy]
+      break
+    }
+    const matches = outermost(source, selector)
+    if (matches.length) {
+      parts = site.content ? matches.map(clean) : matches
+      break
+    }
+  }
+  const text = (parts.length || site.content ? parts : [copy])
+    .map(markdown)
+    .filter(Boolean)
+    .join('\n\n')
   const plain = text.replace(/[*_#]/g, '').trim()
   if (
     status.test(plain) ||

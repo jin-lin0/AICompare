@@ -1,83 +1,6 @@
 import TurndownService from 'turndown'
 import type { Site } from '../model'
-import { readTurn, type Snapshot } from './turn'
-
-type Selectors = { input?: string; send?: string; answer: string }
-const sites: Record<string, Selectors> = {
-  deepseek: {
-    input: '#chat-input,textarea[placeholder*="DeepSeek"],textarea.ds-scroll-area',
-    send: '.ds-icon-button:has(svg path[d*="M8.3125"]),div[role="button"]:has(svg[viewBox="0 0 14 16"]), .ds-icon-button:has(svg[viewBox="0 0 16 16"] path[d^="M8 1."])',
-    answer:
-      '.ds-assistant-message-main-content, .ds-markdown:not(.ds-think-content .ds-markdown):not([class*="thinking"] .ds-markdown)',
-  },
-  doubao: {
-    input:
-      'textarea[data-testid="chat_input_input"],#input-engine-container textarea,textarea[data-testid="chat-input"]',
-    send: '[data-testid="chat_input_send_button"],[data-chat-action="send"],#flow-end-msg-send',
-    answer:
-      '.md-box-root, .semi-chat-message-content, [data-testid="receive_message"] [data-testid="message_text_content"], [data-testid="receive_message"] .flow-markdown-body, [data-testid="message_text_content"]:has(.flow-markdown-body), .flow-markdown-body',
-  },
-  kimi: {
-    input: '.chat-input-editor[contenteditable=true],.chat-input [contenteditable=true]',
-    send: '.send-button-container, .send-button, .send-btn, [data-testid="send-button"],.chat-editor-action__send',
-    answer:
-      '.segment-assistant .markdown, .segment-assistant .markdown-container, .markdown-container,.segment-content-box .markdown',
-  },
-  qwen: {
-    input:
-      '[data-slate-editor="true"][contenteditable="true"],#chat-input, .message-input-textarea',
-    send: 'button[data-session-switch-target="send-query"],button[aria-label="发送消息"],.send-btn,[class*="sendButton"]',
-    answer:
-      '[data-role="assistant"] .markdown-body, [data-message-role="assistant"] .markdown, .qk-markdown-complete, .qk-markdown, .qwen-markdown, .tongyi-markdown, .qk-md-root, [class*="answerItem"] [class*="markdown"]',
-  },
-  yuanbao: {
-    input: '.ql-editor[contenteditable=true]',
-    send: '#yuanbao-send-btn, .agent-chat__input-box__send, [class*="send-btn"], [data-new-input-control="send"]',
-    answer:
-      '.hyc-common-markdown-style, .agent-chat__bubble--ai .hyc-content-md, .hyc-content-md, .hyc-common-markdown',
-  },
-  gemini: {
-    input: 'rich-textarea [contenteditable=true],.ql-editor[role="textbox"][contenteditable=true]',
-    send: 'button.send-button,button[aria-label="发送提示"],button[aria-label="Send message" i],button[data-test-id="send-button"]',
-    answer:
-      'model-response message-content, model-response .markdown, model-response .response-content',
-  },
-  grok: {
-    input:
-      '.tiptap[contenteditable=true],.ProseMirror[contenteditable=true],textarea[aria-label*="Grok" i],textarea[placeholder*="Grok" i],textarea[placeholder^="Ask, create images" i],textarea[data-testid="chat-input"],[data-testid="chat-input"] textarea',
-    send: '[data-testid="chat-submit"],button[data-composer-action="send"],button[aria-label="Submit" i],button[aria-label="提交"],button[aria-label="发送提示"]',
-    answer:
-      '.response-content-markdown,[data-testid="assistant-message"] .markdown,.message-bubble:not(.user) .markdown,.markdown-body',
-  },
-  claude: {
-    input: '[data-testid="chat-input"][contenteditable=true],.ProseMirror[contenteditable=true]',
-    send: '[data-testid="send-message"],button[aria-label="Send message" i],button[aria-label="发送消息"]',
-    answer: '[data-testid="assistant-message"],.font-claude-response',
-  },
-  metaso: {
-    input: 'textarea.search-consult-textarea,textarea[data-testid^="MetaTextArea"]',
-    send: '.send-arrow-button',
-    answer:
-      '[class*="result-responsive-layer"] .markdown-body, [class*="answer-content"] .markdown-body,[class*="markdown-content"]',
-  },
-  wenxin: {
-    input: '#chat-textarea,.ci-textarea',
-    send: '#ci-submit-button-ai,.ci-submit-button',
-    answer: '.cosd-markdown-content,.ai-entry-block.ai-markdown',
-  },
-  zhipu: {
-    input:
-      '.chat-sender textarea,.chat-textarea textarea,textarea.el-textarea__inner[placeholder*="聊"],textarea.scroll-display-none',
-    send: '.chat-sender button.send-button, .send-action button[aria-label="发送"],button.send-button',
-    answer:
-      '.ai-message .markdown-body,.markdown-body,.markdown-container,.answer-content .markdown, .chat-answer .markdown',
-  },
-  gpt: {
-    input: '#prompt-textarea[contenteditable=true],textarea#prompt-textarea',
-    send: 'button#composer-submit-button,button[data-testid="send-button"],button[data-testid="fruitjuice-send-button"],button[aria-label="Send prompt" i],button[aria-label="发送提示"],button[aria-label="发送消息"],button[aria-label="发送"],button[aria-label="Send message" i],button[aria-label="Send" i]',
-    answer: '[data-message-author-role="assistant"] .markdown,[data-turn="assistant"] .markdown',
-  },
-}
+import { readTurn, selectorGroups, type Snapshot } from './turn'
 
 function shown(el: HTMLElement) {
   const box = el.getBoundingClientRect()
@@ -135,45 +58,8 @@ export function blocker(site: Site) {
   }
 }
 export function editor(site: Site) {
-  // Doubao swaps its placeholder textarea for a rich editor on focus.
-  // Don't fall through to an unrelated search/feedback field during the swap.
-  if (site.id === 'doubao' && !site.input) {
-    if (doubaoDialogOpen()) return
-    const field = find(
-      '.tiptap.ProseMirror[contenteditable=true],.flow-chat-editor [contenteditable=true],[data-slate-editor=true][contenteditable=true]',
-      sites.doubao.input,
-      'textarea[placeholder*="发消息"],textarea.semi-input-textarea',
-    )
-    if (field && !field.matches('[readonly],[disabled],[aria-disabled=true]')) return field
-    return
-  }
-  if (
-    ['qwen', 'gemini', 'gpt', 'grok', 'claude', 'wenxin', 'zhipu', 'metaso'].includes(site.id) &&
-    !site.input
-  ) {
-    const field =
-      site.id === 'gpt'
-        ? find(
-            '#prompt-textarea[contenteditable=true]',
-            sites.gpt.input,
-            '.ProseMirror[contenteditable=true]:not(aside *,[role=dialog] *)',
-          )
-        : find(sites[site.id].input)
-    if (
-      field &&
-      !field.matches('[readonly],[disabled],[aria-disabled=true]') &&
-      (field.isContentEditable || field instanceof HTMLTextAreaElement)
-    )
-      return field
-    return
-  }
-  const el = site.input
-    ? find(site.input)
-    : find(
-        sites[site.id]?.input,
-        'textarea[placeholder]:not([disabled]), [contenteditable="true"][role="textbox"], .ProseMirror[contenteditable="true"]',
-        'main textarea,main [contenteditable="true"],textarea,[contenteditable="true"]',
-      )
+  if (site.id === 'doubao' && doubaoDialogOpen()) return
+  const el = find(...selectorGroups(site, 'input'))
   if (
     el &&
     !el.matches('[readonly],[disabled],[aria-disabled=true]') &&
@@ -182,12 +68,13 @@ export function editor(site: Site) {
     return el
 }
 export function sendButton(site: Site, input: HTMLElement) {
-  if (site.send) return find(site.send)
   if (site.id === 'gpt') {
     // ChatGPT reuses the submit control for voice and stop actions.
     const form = input.closest('form')
     const scope = form || document
-    const selectors = form ? sites.gpt.send + ',button[type="submit"]' : sites.gpt.send!
+    const selectors =
+      site.send || [site.defaults?.send, form && 'button[type="submit"]'].filter(Boolean).join(',')
+    if (!selectors) return
     const buttons = Array.from(scope.querySelectorAll<HTMLElement>(selectors)).filter((button) => {
       if (!shown(button) || (!form && button.closest('form,aside,[role=dialog]'))) return false
       const label = [
@@ -208,23 +95,15 @@ export function sendButton(site: Site, input: HTMLElement) {
       (buttons.length === 1 ? buttons[0] : undefined)
     )
   }
-  if (site.id === 'doubao') {
-    const send = find(sites.doubao.send, 'button[data-testid="send-button"]')
-    if (send && !send.matches('[data-chat-action="stop"],[aria-label*="停止"]')) return send
+  const node = find(...selectorGroups(site, 'send'))
+  if (site.id === 'doubao' && node?.matches('[data-chat-action="stop"],[aria-label*="停止"]'))
     return
-  }
-  const node = find(
-    sites[site.id]?.send,
-    '[data-testid="send-button"],[data-testid="chat-input-send"],button[aria-label="发送"],button[aria-label="发送消息"],[role="button"][aria-label="发送"],button[aria-label="Send message" i],button[aria-label="Send" i],button[title="发送"]',
-  )
-  if (node) return node
+  if (node || site.send || site.id === 'doubao') return node
   const form = input.closest('form')
   return form?.querySelector<HTMLElement>('button[type=submit]') ?? undefined
 }
-export function busy() {
-  return !!find(
-    '[data-testid="stop-button"],[data-testid="chat_input_stop_button"],[data-chat-action="stop"],[data-testid="chat-stop"],[data-composer-action="stop"],[aria-label^="停止生成"],[aria-label="停止输出"],button[aria-label="停止"],.stop-button-container,button[aria-label^="Stop generating" i],button[aria-label="停止回答"],.stop-button:not([disabled])',
-  )
+export function busy(site: Site) {
+  return !!find(site.stop || site.defaults?.stop)
 }
 function value(node: HTMLElement) {
   if (node.matches('[data-slate-editor=true]') && node.querySelector('[data-slate-node]')) {
@@ -245,8 +124,8 @@ function enabled(button: HTMLElement) {
 }
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-export async function fill(input: HTMLElement, text: string) {
-  if (busy()) throw new Error('正在生成上一条回答')
+export async function fill(input: HTMLElement, text: string, site: Site) {
+  if (busy(site)) throw new Error('正在生成上一条回答')
   const current = value(input)
   if (current && current !== text) throw new Error('官网有未发送的草稿')
   if (
@@ -304,7 +183,7 @@ function matchesDraft(input: HTMLElement, current: string, text: string) {
 async function submitStable(site: Site, initial: HTMLElement, text: string) {
   const gpt = site.id === 'gpt'
   const chatPath = location.pathname
-  if (busy()) throw new Error('正在生成上一条回答')
+  if (busy(site)) throw new Error('正在生成上一条回答')
   // Focus first. The placeholder may be detached synchronously or after the
   // first input. Only write to a freshly located, stable and empty editor.
   initial.focus()
@@ -329,7 +208,7 @@ async function submitStable(site: Site, initial: HTMLElement, text: string) {
       continue
     }
     if (!field || !field.isConnected || now - mounted < 150) continue
-    if (busy()) throw new Error('正在生成上一条回答')
+    if (busy(site)) throw new Error('正在生成上一条回答')
     const draft = value(field)
     if (!draft) {
       if (gpt && verified) throw Error('输入内容发生变化，已暂停发送')
@@ -337,7 +216,7 @@ async function submitStable(site: Site, initial: HTMLElement, text: string) {
       if (attempts >= 3 || now - written < 650) continue
       attempts++
       written = now
-      await fill(field, text)
+      await fill(field, text, site)
       continue
     }
     if (!matchesDraft(field, draft, text)) {
@@ -360,7 +239,7 @@ async function submitStable(site: Site, initial: HTMLElement, text: string) {
 
 export async function submit(site: Site, input: HTMLElement, text: string) {
   if (site.id === 'doubao' || site.id === 'gpt') return submitStable(site, input, text)
-  await fill(input, text)
+  await fill(input, text, site)
   for (let i = 0; i < 16; i++) {
     await pause(90)
     if (!input.isConnected || !value(input)) throw new Error('填写失败，请检查官网')
@@ -421,17 +300,7 @@ export function toMarkdown(element: HTMLElement) {
   return md.turndown(copy).trim()
 }
 export function answerNodes(site: Site) {
-  const choices = site.answer
-    ? [site.answer]
-    : [
-        sites[site.id]?.answer,
-        site.id === 'deepseek'
-          ? '.ds-chat-message:not([class*="user"]):not([class*="system"])'
-          : undefined,
-        '[data-message-author-role="assistant"],[data-role="assistant"],[data-testid="assistant-message"],.assistant-message',
-        '.markdown-body, .markdown',
-      ]
-  for (const selector of choices) {
+  for (const selector of selectorGroups(site, 'answer')) {
     if (!selector) continue
     const nodes = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
       (node) =>
@@ -444,8 +313,7 @@ export function answerNodes(site: Site) {
   return []
 }
 export function snapshot(site: Site): Snapshot {
-  if (!site.answer && (site.id === 'gpt' || site.id === 'grok'))
-    return readTurn(site.id, toMarkdown)
+  if (site.id === 'gpt' || site.id === 'grok') return readTurn(site, toMarkdown)
   const nodes = answerNodes(site)
   const last = nodes.at(-1)
   if (!last) return { count: 0, text: '' }

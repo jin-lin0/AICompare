@@ -1,10 +1,16 @@
-export interface Site {
+import {
+  defaultsFor,
+  overridesFor,
+  selectorKeys,
+  type SelectorCounts,
+  type SelectorValues,
+} from './selectors'
+
+export interface Site extends SelectorValues {
   id: string
   name: string
   url: string
-  input?: string
-  send?: string
-  answer?: string
+  defaults?: SelectorValues
 }
 export const builtin: Site[] = [
   { id: 'deepseek', name: 'DeepSeek', url: 'https://chat.deepseek.com/' },
@@ -19,12 +25,13 @@ export const builtin: Site[] = [
   { id: 'zhipu', name: '智谱清言', url: 'https://chatglm.cn/' },
   { id: 'wenxin', name: '文心', url: 'https://wenxin.baidu.com/' },
   { id: 'gpt', name: 'ChatGPT', url: 'https://chatgpt.com/' },
-]
+].map((site) => ({ ...site, defaults: defaultsFor(site.id) }))
 export type Layout = 'columns' | 'grid' | 'rows'
 export const defaultPrompt =
   '请独立判断各份回答的正确性，综合给出清晰、准确、可执行的最终答案。指出关键分歧和不确定性，保留有价值的细节与代码。'
 export interface Preferences {
   sites: Site[]
+  builtinRules: Record<string, SelectorValues>
   active: string[]
   target: string
   prompt: string
@@ -39,8 +46,14 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
   const sites = stored?.sites ?? []
   const ids = new Set([...builtin, ...sites].map((s) => s.id))
   const active = [...new Set(stored?.active)].filter((id) => ids.has(id))
+  const builtinRules: Preferences['builtinRules'] = {}
+  for (const { id } of builtin) {
+    const rules = stored?.builtinRules?.[id]
+    if (rules) builtinRules[id] = overridesFor(rules)
+  }
   return {
     sites,
+    builtinRules,
     active: active.length ? active : ['deepseek', 'doubao'],
     target: stored?.target && ids.has(stored.target) ? stored.target : 'deepseek',
     prompt: stored?.prompt?.trim() || defaultPrompt,
@@ -50,6 +63,32 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
     embedByDefault: stored?.embedByDefault ?? true,
     confirmReset: stored?.confirmReset ?? false,
     fusionPosition: stored?.fusionPosition,
+  }
+}
+// Defaults travel with browser commands. Only explicit overrides belong in storage.
+export function configuredSites(prefs: Preferences): Site[] {
+  return [
+    ...builtin.map((s) => ({ ...s, ...prefs.builtinRules[s.id] })),
+    ...prefs.sites.map((s) => ({ ...s, defaults: defaultsFor(s.id) })),
+  ]
+}
+
+export function setSelectors(site: Site, values: SelectorValues) {
+  for (const key of selectorKeys) {
+    if (values[key]) site[key] = values[key]
+    else delete site[key]
+  }
+}
+
+export function saveSelectors(prefs: Preferences, id: string, values: SelectorValues) {
+  const site = prefs.sites.find((s) => s.id === id)
+  if (site) {
+    const updated = { ...site }
+    setSelectors(updated, values)
+    prefs.sites = prefs.sites.map((s) => (s.id === id ? updated : s))
+  } else if (builtin.some((s) => s.id === id)) {
+    if (Object.keys(values).length) prefs.builtinRules[id] = overridesFor(values)
+    else delete prefs.builtinRules[id]
   }
 }
 export function normalizeUrl(raw: string) {
@@ -102,11 +141,12 @@ export function compose(prompt: string, round: Round, items: Source[]) {
   ].join('\n\n')
 }
 
-export type Action = 'send' | 'read' | 'latest' | 'ping' | 'location' | 'refresh'
+export type Action = 'send' | 'read' | 'latest' | 'inspect' | 'ping' | 'location' | 'refresh'
 export interface Command {
   kind: 'compare'
   action: Action
   path?: string
+  selectors?: SelectorValues
   site: Site
   id?: string
   text?: string
@@ -117,6 +157,7 @@ export interface Result {
   blocked?: string
   busy?: boolean
   needPrompt?: boolean
+  counts?: SelectorCounts
   readIssue?: string
   question?: string
   text?: string

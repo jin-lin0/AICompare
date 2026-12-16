@@ -20,6 +20,7 @@ import {
   PhPen,
   PhCheckCircle,
   PhStopCircle,
+  PhSlidersHorizontal,
 } from '@phosphor-icons/vue'
 import type { Site } from '../model'
 import { type Pane, message } from '../pane'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
   toast: [s: string]
   retry: []
   manual: []
+  selectors: []
 }>()
 const history = ref<HTMLDivElement>()
 const keepBottom = ref(true)
@@ -301,6 +303,7 @@ function scroll() {
             </button>
           </template>
           <hr />
+          <button @click="emit('selectors')"><PhSlidersHorizontal />网站选择器</button>
           <button v-if="pane.lastPrompt" @click="copy(pane.lastPrompt)">
             <PhCopy />{{ pane.fusion ? '复制总结提问' : '复制本轮问题' }}
           </button>

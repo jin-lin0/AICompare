@@ -41,7 +41,7 @@ async function connect() {
   })
   await import('../src/browser/bridge')
   const { Pane } = await import('../src/pane')
-  const pane = new Pane(gpt, true, false)
+  const pane = new Pane({ ...gpt }, true, false)
   await pane.listTabs()
   await pane.chooseTab(pane.tabs[0])
   return { pane, sendMessage }
@@ -109,4 +109,22 @@ it('整页跳转后先核对本轮问题，不匹配时不返回其他会话的�
     text: '',
     readIssue: '未识别到回答正文',
   })
+})
+
+it('检测只返回匹配数量，修改规则后原会话可直接重新读取', async () => {
+  const { pane, sendMessage } = await connect()
+  const inspect = () => pane.link.inspect({ answer: '.new-reply', input: '.missing' })
+  const before = await pane.link.request('read', 'turn', '测试问题')
+  expect(before.text).toBe('测试回答')
+  document.querySelector('[data-chatgpt-search-unit-key$=":assistant"]')!.outerHTML =
+    '<section class="new-reply">改版后回答</section>'
+  expect((await pane.link.request('read', 'turn')).text).toBe('')
+  await expect(inspect()).resolves.toEqual({ answer: 1, input: 0 })
+  pane.site.answer = '.new-reply'
+  await expect(pane.link.request('read', 'turn')).resolves.toMatchObject({ text: '改版后回答' })
+  document.querySelector('[data-user-message-bubble]')!.textContent = '其他问题'
+  await expect(pane.link.request('read', 'turn')).rejects.toThrow('不符')
+  history.replaceState(null, '', '/c/changed')
+  await expect(inspect()).rejects.toThrow('会话已切换')
+  expect(sendMessage.mock.calls.some(([, cmd]) => cmd.action === 'send')).toBe(false)
 })

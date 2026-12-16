@@ -10,7 +10,8 @@ import {
   PhCaretDown,
 } from '@phosphor-icons/vue'
 import { defaultPrompt, normalizeUrl, type Site, type Preferences } from '../model'
-import { message } from '../pane'
+import { validateSelectors, type SelectorValues, type InspectSelectors } from '../selectors'
+import SelectorSettings from './SelectorSettings.vue'
 import Menu from './Menu.vue'
 import Choices from './Choices.vue'
 import SiteIcon from './SiteIcon.vue'
@@ -21,11 +22,14 @@ const props = defineProps<{
   page: string
   target: Site
   notice: string
+  selectorSite?: string
+  inspect: InspectSelectors
 }>()
 const emit = defineEmits<{
   close: []
   target: [s: Site]
   saveSite: [s: Site]
+  saveSelectors: [id: string, rules: SelectorValues]
   remove: [s: Site]
   savePrompt: [value: string]
   options: [value: Partial<Preferences>]
@@ -40,6 +44,7 @@ const pages = [
   ['general', '通用'],
   ['fusion', '回答总结'],
   ['sites', '自定义网站'],
+  ['selectors', '网站选择器'],
 ]
 const navigate = (id: string) => {
   section.value = id
@@ -63,18 +68,16 @@ function save() {
       )
     )
       throw Error('名称或网址已存在')
-    for (const selector of [s.input, s.send, s.answer]) {
-      if (!selector) continue
-      try {
-        document.querySelector(selector)
-      } catch {
-        throw Error('请检查 CSS 选择器')
-      }
-    }
+    validateSelectors(s.id, s)
     s.id ||= crypto.randomUUID()
     emit('saveSite', s)
   } catch (e) {
-    error.value = e instanceof TypeError ? '请填写完整的 HTTPS 网址' : message(e)
+    error.value =
+      e instanceof TypeError
+        ? '请填写完整的 HTTPS 网址'
+        : e instanceof Error
+          ? e.message
+          : '设置无效'
   }
 }
 onMounted(() => dialog.value?.showModal())
@@ -158,6 +161,13 @@ onMounted(() => dialog.value?.showModal())
           </button>
         </footer>
       </div>
+      <SelectorSettings
+        v-if="section === 'selectors'"
+        :sites="sites"
+        :initial="selectorSite"
+        :inspect="inspect"
+        @save="(id, rules) => emit('saveSelectors', id, rules)"
+      />
       <div v-if="section === 'sites'" class="options">
         <div v-for="s in prefs.sites" :key="s.id" class="line">
           <PhGlobe /><strong class="truncate">{{ s.name }}</strong
@@ -179,6 +189,7 @@ onMounted(() => dialog.value?.showModal())
           <label class="field">输入框<input v-model.trim="form.input" /></label>
           <label class="field">发送按钮<input v-model.trim="form.send" /></label>
           <label class="field">单条 AI 回答<input v-model.trim="form.answer" /></label>
+          <label class="field">停止生成按钮<input v-model.trim="form.stop" /></label>
         </details>
         <p class="red" v-if="error">{{ error }}</p>
         <footer>

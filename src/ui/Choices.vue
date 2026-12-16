@@ -2,7 +2,7 @@
 import { PhCheck, PhPlus } from '@phosphor-icons/vue'
 import SiteIcon from './SiteIcon.vue'
 import type { Site } from '../model'
-defineProps<{ sites: Site[]; active?: string; skip?: string[] }>()
+defineProps<{ sites: Site[]; active?: string; skip?: string[]; hideAdd?: boolean }>()
 defineEmits<{ pick: [site: Site]; add: [] }>()
 </script>
 <template>
@@ -18,6 +18,8 @@ defineEmits<{ pick: [site: Site]; add: [] }>()
       <PhCheck v-if="active === s.id || skip?.includes(s.id)" class="end" />
     </button>
   </div>
-  <hr />
-  <button @click="$emit('add')"><PhPlus />自定义网站</button>
+  <template v-if="!hideAdd">
+    <hr />
+    <button @click="$emit('add')"><PhPlus />自定义网站</button>
+  </template>
 </template>

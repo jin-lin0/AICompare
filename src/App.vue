@@ -18,7 +18,9 @@ import {
   PhCopy,
 } from '@phosphor-icons/vue'
 import {
-  builtin,
+  configuredSites,
+  saveSelectors,
+  setSelectors,
   compose,
   preferences,
   type Site,
@@ -26,6 +28,7 @@ import {
   type Preferences,
   type Layout,
 } from './model'
+import { overridesFor, type SelectorValues, type InspectSelectors } from './selectors'
 import { access, requestAccess, revoke } from './browser/link'
 import { createPane, message, type Pane } from './pane'
 import Choices from './ui/Choices.vue'
@@ -36,7 +39,7 @@ import Settings from './ui/Settings.vue'
 import { useFullscreen } from './ui/useFullscreen'
 
 const prefs = ref(preferences())
-const sites = computed(() => [...builtin, ...prefs.value.sites])
+const sites = computed(() => configuredSites(prefs.value))
 const resolve = (id: string) => sites.value.find((s) => s.id === id)!
 const target = computed(() => resolve(prefs.value.target))
 const panels = shallowRef<Pane[]>([])
@@ -123,6 +126,27 @@ const clipboard = navigator.clipboard
 const previous = shallowRef<Round>()
 const input = ref<HTMLTextAreaElement>()
 const settings = ref('')
+const selectorSite = ref('')
+function openSelectors(id: string) {
+  selectorSite.value = id
+  settings.value = 'selectors'
+}
+function applySelectors(id: string, values: SelectorValues) {
+  saveSelectors(prefs.value, id, values)
+  // The active pane and its browser connection share a Site for the entire session.
+  for (const pane of all.value) {
+    if (pane.site.id === id) setSelectors(pane.site, values)
+  }
+  settings.value = ''
+  toast('已保存 ' + resolve(id).name + ' 的选择器')
+}
+const inspectSelectors: InspectSelectors = async (id, selectors) => {
+  const pane =
+    panels.value.find((p) => p.site.id === id) ||
+    (merged.value?.site.id === id ? merged.value : undefined)
+  if (!pane?.link.connected) throw Error('请先连接 ' + resolve(id).name + ' 面板')
+  return pane.link.inspect(selectors)
+}
 const notice = ref('')
 const loaded = ref(false)
 const locked = ref(false)
@@ -234,7 +258,7 @@ async function choose(s: Site, replace?: Pane) {
   }
   await requestAccess(s)
   if (active.value.includes(s.id)) return
-  const pane = createPane(s, prefs.value.embedByDefault)
+  const pane = createPane(resolve(s.id), prefs.value.embedByDefault)
   if (replace) {
     replace.dispose()
     invalidate(replace)
@@ -250,6 +274,7 @@ async function setTarget(s: Site) {
 async function saveSite(s: Site) {
   if (busy.value) throw Error('请等待本轮完成')
   const old = prefs.value.sites.find((t) => t.id === s.id)
+  if (old && old.url === s.url && old.name === s.name) return applySelectors(s.id, overridesFor(s))
   await requestAccess(s)
   if (old) {
     prefs.value.sites = prefs.value.sites.map((t) => (t.id === s.id ? s : t))
@@ -258,7 +283,7 @@ async function saveSite(s: Site) {
         if (p.site.id !== s.id) return p
         invalidate(p)
         p.dispose()
-        return createPane(s, prefs.value.embedByDefault)
+        return createPane(resolve(s.id), prefs.value.embedByDefault)
       }),
     )
     if (merged.value?.site.id === s.id) forgetFusion()
@@ -266,7 +291,7 @@ async function saveSite(s: Site) {
       await revoke(old)
   } else {
     prefs.value.sites.push(s)
-    savePanels([...panels.value, createPane(s, prefs.value.embedByDefault)])
+    savePanels([...panels.value, createPane(resolve(s.id), prefs.value.embedByDefault)])
   }
   settings.value = ''
 }
@@ -276,7 +301,7 @@ async function removeSite(s: Site) {
   const pane = panels.value.find((p) => p.site.id === s.id)
   if (pane) {
     if (panels.value.length === 1)
-      savePanels([...panels.value, createPane(builtin[0], prefs.value.embedByDefault)])
+      savePanels([...panels.value, createPane(resolve('deepseek'), prefs.value.embedByDefault)])
     close(pane)
   }
   if (merged.value?.site.id === s.id) forgetFusion()
@@ -444,6 +469,7 @@ function confirmReply() {
         @reset="reset(p)"
         @change="(s) => run(() => choose(s, p))"
         @custom="settings = 'edit'"
+        @selectors="openSelectors(p.site.id)"
         @retry="run(() => retry(p))"
         @manual="run(() => editReply(p))"
         @toast="toast"
@@ -526,6 +552,9 @@ function confirmReply() {
     <Settings
       v-if="settings"
       :page="settings"
+      :selector-site="settings === 'selectors' ? selectorSite : active[0]"
+      :inspect="inspectSelectors"
+      @save-selectors="applySelectors"
       :notice="notice"
       :prefs="prefs"
       :sites="sites"

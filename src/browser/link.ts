@@ -299,16 +299,37 @@ export class BrowserLink {
   async focus() {
     await chrome.tabs.create({ url: await this.currentUrl() })
   }
-  async request(action: Command['action'], id?: string, text?: string): Promise<Result> {
+  async inspect(selectors: NonNullable<Command['selectors']>) {
+    const { counts } = await this.dispatch({
+      kind: 'compare',
+      site: { ...this.site },
+      action: 'inspect',
+      selectors,
+    })
+    if (!counts) throw Error('未收到检测结果，请刷新官网')
+    return counts
+  }
+  async request(
+    action: Exclude<Command['action'], 'inspect'>,
+    id?: string,
+    text?: string,
+  ): Promise<Result> {
+    return this.dispatch({ kind: 'compare', site: { ...this.site }, action, id, text })
+  }
+  private async dispatch(cmd: Command): Promise<Result> {
     if (!this.end || this.closed) throw new Error('网页未连接')
     const { tabId, documentId } = this.end
-    const cmd: Command = { kind: 'compare', site: { ...this.site }, action, id, text }
+    const { action } = cmd
     if (
       action === 'latest' &&
       (documentId || this.tab?.id !== tabId || !isGptConversation(this.site, this.tab.path))
     )
       throw Error('请先选择 ChatGPT 对话标签页')
-    if (!documentId && (action === 'send' || action === 'latest') && this.tab?.path)
+    if (
+      !documentId &&
+      (action === 'send' || action === 'latest' || action === 'inspect') &&
+      this.tab?.path
+    )
       cmd.path = this.tab.path
     const result: Result | undefined = await chrome.tabs
       .sendMessage(tabId, cmd, documentId ? { documentId } : { frameId: 0 })
