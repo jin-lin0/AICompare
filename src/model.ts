@@ -203,6 +203,8 @@ export interface Preferences {
   confirmReset: boolean
   panelFullscreen: PanelFullscreen
   toolbar: ToolbarMode
+  weights: Record<string, number>
+  minPane: number
   fusionPosition?: number
 }
 const startups: readonly Startup[] = ['embed', 'read']
@@ -240,6 +242,12 @@ export function preferences(stored?: StoredPreferences): Preferences {
     confirmReset: stored?.confirmReset ?? false,
     panelFullscreen: stored?.panelFullscreen === 'page' ? 'page' : 'screen',
     toolbar: stored?.toolbar === 'auto' ? 'auto' : 'fixed',
+    weights: Object.fromEntries(
+      Object.entries(stored?.weights || {}).filter(
+        ([, weight]) => Number.isFinite(weight) && weight >= 0.2 && weight <= 10,
+      ),
+    ),
+    minPane: Math.min(600, Math.max(160, Number(stored?.minPane) || 240)),
     fusionPosition: stored?.fusionPosition,
   }
 }

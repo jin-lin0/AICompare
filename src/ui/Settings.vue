@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import {
   PhX,
   PhArrowCounterClockwise,
@@ -42,10 +42,14 @@ const form = ref<Site>({ name: '', id: '', url: '' })
 const error = ref('')
 const pages = [
   ['general', '通用'],
+  ['style', '样式'],
   ['fusion', '回答总结'],
   ['sites', '自定义网站'],
   ['selectors', '网站选择器'],
 ]
+const sized = computed(() => Object.keys(props.prefs.weights).length > 0)
+const minPane = (event: Event) =>
+  emit('options', { minPane: Number((event.target as HTMLInputElement).value) })
 const navigate = (id: string) => {
   section.value = id
   error.value = ''
@@ -165,6 +169,27 @@ onMounted(() => dialog.value?.showModal())
               整屏全屏
             </button>
           </div>
+        </div>
+      </div>
+      <div v-if="section === 'style'" class="options">
+        <div class="line">
+          <label for="min-pane">面板最小尺寸</label>
+          <span>{{ prefs.minPane }} px</span>
+        </div>
+        <input
+          id="min-pane"
+          type="range"
+          min="160"
+          max="600"
+          step="10"
+          :value="prefs.minPane"
+          @input="minPane"
+        />
+        <div class="line">
+          <label>面板比例</label>
+          <button class="ghost" :disabled="!sized" @click="emit('options', { weights: {} })">
+            <PhArrowCounterClockwise />恢复等分
+          </button>
         </div>
       </div>
       <div v-if="section === 'fusion'" class="options">

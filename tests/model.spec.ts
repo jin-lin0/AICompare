@@ -115,6 +115,24 @@ it('面板全屏默认整屏，可以切换为网页全屏', () => {
   ).toBe('screen')
 })
 
+it('面板尺寸默认等分，只保留合法的比例', () => {
+  expect(preferences().weights).toEqual({})
+  expect(preferences({ weights: { kimi: 1.6 } }).weights).toEqual({ kimi: 1.6 })
+  expect(
+    preferences({
+      weights: { kimi: 0, gemini: 12, zhipu: -1, deepseek: 0.3 },
+    }).weights,
+  ).toEqual({ deepseek: 0.3 })
+})
+
+it('面板最小尺寸默认 240，限制在 160 到 600', () => {
+  expect(preferences().minPane).toBe(240)
+  expect(preferences({ minPane: 320 }).minPane).toBe(320)
+  expect(preferences({ minPane: 20 }).minPane).toBe(160)
+  expect(preferences({ minPane: 9999 }).minPane).toBe(600)
+  expect(preferences({ minPane: Number.NaN }).minPane).toBe(240)
+})
+
 it('保存网站顺序和总结面板位置', () => {
   const { active, fusionPosition } = preferences({
     active: ['zhipu', 'gemini', 'kimi'],

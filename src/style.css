@@ -183,7 +183,7 @@ main.peek .toolbar.open {
   top: 0;
   right: 0;
   left: 0;
-  height: 8px;
+  height: 12px;
   z-index: 5;
 }
 .toolbar .tools {
@@ -219,19 +219,26 @@ main.peek .toolbar.open {
   min-width: 0;
   overflow: auto;
   grid-auto-flow: column;
-  grid-template-columns: repeat(var(--count), minmax(min(340px, 100%), 1fr));
   grid-template-rows: minmax(0, 1fr);
   scrollbar-width: thin;
 }
+.cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
 .panels.grid {
   grid-auto-flow: row;
-  grid-template-columns: repeat(var(--cols), minmax(285px, 1fr));
+  grid-template-columns: repeat(var(--cols), minmax(var(--min-pane, 285px), 1fr));
   grid-template-rows: none;
-  grid-auto-rows: minmax(300px, 1fr);
+  grid-auto-rows: minmax(var(--min-pane, 300px), 1fr);
 }
 .panels.rows {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: repeat(var(--count), minmax(285px, 1fr));
+}
+.panels.rows .cell {
+  grid-column: auto;
 }
 .panels {
   reading-flow: grid-rows;
@@ -276,6 +283,7 @@ main.peek .toolbar.open {
   background: var(--soft);
 }
 .pane {
+  flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -288,6 +296,70 @@ main.peek .toolbar.open {
 }
 .pane.fusion {
   border-color: #bdb4f7;
+}
+.resizer {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  right: -6px;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resizer.y {
+  top: auto;
+  bottom: -6px;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 12px;
+  cursor: row-resize;
+}
+.resizer.end {
+  right: 0;
+}
+.resizer.y.end {
+  bottom: 0;
+}
+.resizer::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--purple);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.resizer.y::after {
+  inset: 5px 0 auto;
+  width: auto;
+  height: 2px;
+}
+.resizer.end::after {
+  left: 10px;
+}
+.resizer.y.end::after {
+  top: 10px;
+}
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.pane.resizing + .resizer::after {
+  opacity: 1;
+}
+.resizer:focus-visible {
+  outline: none;
+}
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+body.resizing-y {
+  cursor: row-resize;
+}
+body.resizing iframe {
+  pointer-events: none;
 }
 .fusion .bar {
   background: #f7f6ff;
@@ -816,6 +888,13 @@ dialog::backdrop {
   background: #fcfcfe;
   border: 1px solid #dbe0eb;
 }
+.modal input[type='range'] {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--purple);
+}
 .modal input[type='checkbox'] {
   appearance: none;
   width: 36px;
@@ -885,7 +964,6 @@ summary {
   }
   .panels {
     gap: 8px;
-    grid-template-columns: repeat(var(--count), minmax(min(315px, 94%), 1fr));
   }
   .panels.grid {
     grid-template-columns: minmax(0, 1fr);

@@ -53,6 +53,25 @@ const all = computed(() => {
 // Re-inserting iframe nodes in the DOM reloads them. Keep mount order stable
 // while the grid, recipients and saved preferences use the user's chosen order.
 const mounted = computed(() => [...all.value].sort((a, b) => a.mountOrder - b.mountOrder))
+const weightKey = (p: Pane) => p.site.id + (p.fusion ? ':fusion' : '')
+const weightOf = (p: Pane) => prefs.value.weights[weightKey(p)] ?? 1
+const totalWeight = computed(() => all.value.reduce((sum, p) => sum + weightOf(p), 0))
+const columns = computed(() => (all.value.length >= 5 ? 3 : Math.min(2, all.value.length)))
+function setWeight(p: Pane, weight: number) {
+  const key = weightKey(p)
+  if (Math.abs(weight - 1) > 0.01) prefs.value.weights[key] = Math.round(weight * 1000) / 1000
+  else delete prefs.value.weights[key]
+}
+const panelsStyle = computed(() => {
+  const min = prefs.value.minPane
+  if (layout.value.id === 'grid') return { '--cols': columns.value, '--min-pane': `${min}px` }
+  if (layout.value.id === 'rows') {
+    const rows = all.value.map((p) => `minmax(${min}px, ${weightOf(p)}fr)`)
+    return { 'grid-template-rows': rows.join(' ') }
+  }
+  const cols = all.value.map((p) => `minmax(min(${min}px, 100%), ${weightOf(p)}fr)`)
+  return { 'grid-template-columns': cols.join(' ') }
+})
 const dragging = ref('')
 const over = ref('')
 function movePanel(pane: Pane, to: number) {
@@ -80,7 +99,7 @@ function dragStart(event: PointerEvent, pane: Pane) {
     y = event.clientY
   let anim = 0
   function locate() {
-    const hit = document.elementFromPoint(x, y)?.closest('.pane')
+    const hit = document.elementFromPoint(x, y)?.closest('.cell')
     over.value = hit?.id ?? ''
     const bounds = grid.getBoundingClientRect()
     const edge = (v: number, start: number, end: number) =>
@@ -155,8 +174,10 @@ const notice = ref('')
 const peeked = ref(false)
 const toolbar = ref<HTMLElement>()
 let peekTimer = 0
+let revealedAt = 0
 function revealToolbar() {
   clearTimeout(peekTimer)
+  revealedAt = Date.now()
   peeked.value = true
 }
 function hideToolbar() {
@@ -166,9 +187,11 @@ function hideToolbar() {
   }, 220)
 }
 function trackPointer(e: PointerEvent) {
-  if (!peeked.value || document.querySelector(':popover-open,dialog[open]')) return
-  const rect = toolbar.value?.getBoundingClientRect()
-  if (!rect || e.clientY > rect.bottom) peeked.value = false
+  // 收起动画中 rect.bottom 会从 0 长到工具栏高度，用它判断会在唤出的同一帧又收起。
+  if (!peeked.value || Date.now() - revealedAt < 200) return
+  if (document.querySelector(':popover-open,dialog[open]')) return
+  const height = toolbar.value?.offsetHeight ?? 0
+  if (e.clientY > height + 4) peeked.value = false
 }
 onMounted(() => window.addEventListener('pointermove', trackPointer, { passive: true }))
 onBeforeUnmount(() => window.removeEventListener('pointermove', trackPointer))
@@ -471,18 +494,13 @@ function confirmReply() {
         <button class="icon" title="设置" @click="settings = 'general'"><PhGearSix /></button>
       </div>
     </header>
-    <div
-      class="panels"
-      :class="[layout.id, { dragging }]"
-      :style="{ '--count': all.length, '--cols': all.length >= 5 ? 3 : Math.min(2, all.length) }"
-    >
+    <div class="panels" :class="[layout.id, { dragging }]" :style="panelsStyle">
       <Panel
         v-for="p in mounted"
         :key="p.key"
         :id="p.key"
         :style="{ order: all.indexOf(p) }"
         :class="{
-          expanded: full === p.key,
           moving: dragging === p.key,
           destination: over === p.key && dragging !== p.key,
         }"
@@ -496,6 +514,11 @@ function confirmReply() {
         :full="full === p.key"
         :full-mode="prefs.panelFullscreen"
         :reader="reader"
+        :weight="weightOf(p)"
+        :total-weight="totalWeight"
+        :min-size="prefs.minPane"
+        :axis="layout.id === 'grid' ? undefined : layout.id === 'rows' ? 'y' : 'x'"
+        @weight="(weight) => setWeight(p, weight)"
         @close="close(p)"
         @full="toggleFull(p.key)"
         @reset="reset(p)"
