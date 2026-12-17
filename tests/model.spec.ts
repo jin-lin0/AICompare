@@ -94,6 +94,11 @@ it('统一新建默认不再确认，可以在通用设置中启用', () => {
   expect(preferences({ confirmReset: true }).confirmReset).toBe(true)
 })
 
+it('默认显示内嵌官网，可以改为优先阅读模式', () => {
+  expect(preferences().readByDefault).toBe(false)
+  expect(preferences({ readByDefault: true }).readByDefault).toBe(true)
+})
+
 it('面板全屏默认整屏，可以切换为网页全屏', () => {
   expect(preferences().panelFullscreen).toBe('screen')
   expect(preferences({ panelFullscreen: 'page' }).panelFullscreen).toBe('page')

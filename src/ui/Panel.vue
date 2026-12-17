@@ -34,6 +34,7 @@ const props = defineProps<{
   active: string[]
   full: boolean
   fullMode: PanelFullscreen
+  reader: boolean
   position: number
   count: number
 }>()
@@ -52,7 +53,7 @@ const emit = defineEmits<{
 }>()
 const history = ref<HTMLDivElement>()
 const keepBottom = ref(true)
-const read = ref(false)
+const read = ref(props.reader)
 const frame = ref<HTMLIFrameElement>()
 const showFrame = computed(() => !!props.pane.frameUrl && !read.value)
 function ready(event: MessageEvent) {
@@ -146,8 +147,12 @@ watch(
 watch(
   () => props.pane.session,
   () => {
-    if (!props.pane.messages.length) read.value = false
+    if (!props.pane.messages.length) read.value = props.reader
   },
+)
+watch(
+  () => props.reader,
+  (value) => (read.value = value),
 )
 watch(
   () => answer.value?.id,
@@ -329,7 +334,7 @@ function scroll() {
       <iframe
         ref="frame"
         v-if="pane.frameUrl"
-        v-show="showFrame"
+        :class="{ behind: !showFrame }"
         :key="pane.revision"
         :name="pane.key + '-' + pane.revision"
         :src="pane.frameUrl"

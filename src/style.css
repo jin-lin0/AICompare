@@ -390,6 +390,13 @@ iframe {
   width: 100%;
   color-scheme: light;
 }
+/* 阅读模式下官网仍需保留布局，display:none 会让官网输入框失去尺寸、无法填写。 */
+iframe.behind {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .empty {
   position: absolute;
   inset: 0;

@@ -468,6 +468,7 @@ function confirmReply() {
         :active="active"
         :full="full === p.key"
         :full-mode="prefs.panelFullscreen"
+        :reader="prefs.readByDefault"
         @close="close(p)"
         @full="toggleFull(p.key)"
         @reset="reset(p)"

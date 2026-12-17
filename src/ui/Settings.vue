@@ -122,6 +122,13 @@ onMounted(() => dialog.value?.showModal())
             :checked="prefs.embedByDefault"
             @change="emit('options', { embedByDefault: !prefs.embedByDefault })"
         /></label>
+        <label
+          >优先阅读模式<input
+            type="checkbox"
+            role="switch"
+            :checked="prefs.readByDefault"
+            @change="emit('options', { readByDefault: !prefs.readByDefault })"
+        /></label>
         <div class="line">
           面板全屏
           <div class="modes" role="group" aria-label="面板全屏方式">

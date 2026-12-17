@@ -197,6 +197,7 @@ export interface Preferences {
   enter: boolean
   auto: boolean
   embedByDefault: boolean
+  readByDefault: boolean
   confirmReset: boolean
   panelFullscreen: PanelFullscreen
   fusionPosition?: number
@@ -220,6 +221,7 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
     enter: stored?.enter ?? true,
     auto: stored?.auto ?? false,
     embedByDefault: stored?.embedByDefault ?? true,
+    readByDefault: stored?.readByDefault ?? false,
     confirmReset: stored?.confirmReset ?? false,
     panelFullscreen: stored?.panelFullscreen === 'page' ? 'page' : 'screen',
     fusionPosition: stored?.fusionPosition,
