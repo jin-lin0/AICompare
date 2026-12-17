@@ -4,7 +4,7 @@ import { canAutoConnect, supportsTabs, isGptConversation, type TabChoice } from 
 import type { Site, Exchange } from './model'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-export function createPane(site: Site, native: boolean, fusion = false) {
+export function createPane(site: Site, native = true, fusion = false) {
   const pane = reactive(new Pane(site, native, fusion))
   void pane.init()
   return pane

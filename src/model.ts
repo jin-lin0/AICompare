@@ -29,6 +29,8 @@ export const builtin: Site[] = [
 export type Layout = 'columns' | 'grid' | 'rows'
 export type PanelFullscreen = 'page' | 'screen'
 export type ToolbarMode = 'fixed' | 'auto'
+// 新会话的初始方式：内嵌官网并显示，或内嵌官网但只显示阅读视图。
+export type Startup = 'embed' | 'read'
 export const defaultPrompt = `# Role：AI 多模型评审专家与答案融合引擎
 
 你是一个独立、客观、严谨的 AI 多模型评审专家。你的任务是接收用户的原始问题，以及多个 AI 模型针对该问题生成的回答，对这些回答进行质量评估、交叉验证、观点分析，最终生成一份高质量的综合答案。
@@ -197,14 +199,26 @@ export interface Preferences {
   layout: Layout
   enter: boolean
   auto: boolean
-  embedByDefault: boolean
-  readByDefault: boolean
+  startup: Startup
   confirmReset: boolean
   panelFullscreen: PanelFullscreen
   toolbar: ToolbarMode
   fusionPosition?: number
 }
-export function preferences(stored?: Partial<Preferences>): Preferences {
+const startups: readonly Startup[] = ['embed', 'read']
+interface StoredPreferences extends Partial<Preferences> {
+  embedByDefault?: boolean
+  readByDefault?: boolean
+}
+// 旧版本把启动方式拆成「内嵌官网」和「阅读模式」两个开关，这里换算成二选一。
+function readStartup(stored?: StoredPreferences): Startup {
+  const saved = stored?.startup
+  if (saved && startups.includes(saved)) return saved
+  if (stored?.embedByDefault === false) return 'read'
+  if (stored?.readByDefault) return 'read'
+  return 'embed'
+}
+export function preferences(stored?: StoredPreferences): Preferences {
   const sites = stored?.sites ?? []
   const ids = new Set([...builtin, ...sites].map((s) => s.id))
   const active = [...new Set(stored?.active)].filter((id) => ids.has(id))
@@ -222,8 +236,7 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
     layout: stored?.layout ?? 'columns',
     enter: stored?.enter ?? true,
     auto: stored?.auto ?? false,
-    embedByDefault: stored?.embedByDefault ?? true,
-    readByDefault: stored?.readByDefault ?? false,
+    startup: readStartup(stored),
     confirmReset: stored?.confirmReset ?? false,
     panelFullscreen: stored?.panelFullscreen === 'page' ? 'page' : 'screen',
     toolbar: stored?.toolbar === 'auto' ? 'auto' : 'fixed',

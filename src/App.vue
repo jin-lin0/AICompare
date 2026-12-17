@@ -42,6 +42,7 @@ const prefs = ref(preferences())
 const sites = computed(() => configuredSites(prefs.value))
 const resolve = (id: string) => sites.value.find((s) => s.id === id)!
 const target = computed(() => resolve(prefs.value.target))
+const reader = computed(() => prefs.value.startup !== 'embed')
 const panels = shallowRef<Pane[]>([])
 const merged = shallowRef<Pane>()
 const all = computed(() => {
@@ -209,11 +210,11 @@ async function run(action: () => Promise<unknown>) {
 }
 function options(patch: Partial<Preferences>) {
   Object.assign(prefs.value, patch)
-  if (patch.embedByDefault) {
+  if (patch.startup === 'embed') {
     // Keep open conversations and drafts in their current browser context.
     for (const pane of panels.value) {
       if (!pane.tabOnly && pane.mode === 'reader' && !pane.messages.length && !pane.link.hasTab)
-        pane.reset(true)
+        pane.reset()
     }
   }
 }
@@ -238,7 +239,7 @@ watch(
 onMounted(async () => {
   const saved = await chrome.storage.local.get('preferences')
   prefs.value = preferences(saved.preferences as Partial<Preferences>)
-  panels.value = prefs.value.active.map((id) => createPane(resolve(id), prefs.value.embedByDefault))
+  panels.value = prefs.value.active.map((id) => createPane(resolve(id)))
   loaded.value = true
   input.value?.focus()
 })
@@ -265,7 +266,7 @@ function close(pane: Pane) {
 function reset(pane: Pane) {
   if (pane.inProgress) return
   if (!pane.fusion) invalidate(pane)
-  pane.reset(prefs.value.embedByDefault)
+  pane.reset()
 }
 function resetAll() {
   if (busy.value) return
@@ -287,7 +288,7 @@ async function choose(s: Site, replace?: Pane) {
   }
   await requestAccess(s)
   if (active.value.includes(s.id)) return
-  const pane = createPane(resolve(s.id), prefs.value.embedByDefault)
+  const pane = createPane(resolve(s.id))
   if (replace) {
     replace.dispose()
     invalidate(replace)
@@ -312,7 +313,7 @@ async function saveSite(s: Site) {
         if (p.site.id !== s.id) return p
         invalidate(p)
         p.dispose()
-        return createPane(resolve(s.id), prefs.value.embedByDefault)
+        return createPane(resolve(s.id))
       }),
     )
     if (merged.value?.site.id === s.id) forgetFusion()
@@ -320,7 +321,7 @@ async function saveSite(s: Site) {
       await revoke(old)
   } else {
     prefs.value.sites.push(s)
-    savePanels([...panels.value, createPane(resolve(s.id), prefs.value.embedByDefault)])
+    savePanels([...panels.value, createPane(resolve(s.id))])
   }
   settings.value = ''
 }
@@ -329,8 +330,7 @@ async function removeSite(s: Site) {
   if (!confirm('删除「' + s.name + '」及其面板？')) return
   const pane = panels.value.find((p) => p.site.id === s.id)
   if (pane) {
-    if (panels.value.length === 1)
-      savePanels([...panels.value, createPane(resolve('deepseek'), prefs.value.embedByDefault)])
+    if (panels.value.length === 1) savePanels([...panels.value, createPane(resolve('deepseek'))])
     close(pane)
   }
   if (merged.value?.site.id === s.id) forgetFusion()
@@ -393,7 +393,7 @@ async function fuse() {
   try {
     if (!(await access(site))) throw Error('请重新选择并授权网站')
     forgetFusion()
-    const panel = createPane(site, prefs.value.embedByDefault, true)
+    const panel = createPane(site, true, true)
     merged.value = panel
     await nextTick()
     document.getElementById(panel.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -495,7 +495,7 @@ function confirmReply() {
         :active="active"
         :full="full === p.key"
         :full-mode="prefs.panelFullscreen"
-        :reader="prefs.readByDefault"
+        :reader="reader"
         @close="close(p)"
         @full="toggleFull(p.key)"
         @reset="reset(p)"

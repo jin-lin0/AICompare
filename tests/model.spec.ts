@@ -84,9 +84,16 @@ describe('网站管理', () => {
     ))
 })
 
-it('默认优先内嵌，保留用户指定的阅读模式', () => {
-  expect(preferences().embedByDefault).toBe(true)
-  expect(preferences({ embedByDefault: false }).embedByDefault).toBe(false)
+it('默认模式是内嵌官网，也可以选阅读模式', () => {
+  expect(preferences().startup).toBe('embed')
+  expect(preferences({ startup: 'read' }).startup).toBe('read')
+  expect(preferences({ startup: 'unknown' as Preferences['startup'] }).startup).toBe('embed')
+})
+
+it('沿用旧版的内嵌与阅读开关', () => {
+  expect(preferences({ embedByDefault: false }).startup).toBe('read')
+  expect(preferences({ readByDefault: true }).startup).toBe('read')
+  expect(preferences({ embedByDefault: true, readByDefault: false }).startup).toBe('embed')
 })
 
 it('统一新建默认不再确认，可以在通用设置中启用', () => {
@@ -98,11 +105,6 @@ it('工具栏默认固定，可以改为悬停显示', () => {
   expect(preferences().toolbar).toBe('fixed')
   expect(preferences({ toolbar: 'auto' }).toolbar).toBe('auto')
   expect(preferences({ toolbar: 'unknown' as Preferences['toolbar'] }).toolbar).toBe('fixed')
-})
-
-it('默认显示内嵌官网，可以改为优先阅读模式', () => {
-  expect(preferences().readByDefault).toBe(false)
-  expect(preferences({ readByDefault: true }).readByDefault).toBe(true)
 })
 
 it('面板全屏默认整屏，可以切换为网页全屏', () => {

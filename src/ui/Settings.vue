@@ -115,27 +115,36 @@ onMounted(() => dialog.value?.showModal())
             :checked="prefs.confirmReset"
             @change="emit('options', { confirmReset: !prefs.confirmReset })"
         /></label>
-        <label
-          >新会话优先内嵌官网<input
-            type="checkbox"
-            role="switch"
-            :checked="prefs.embedByDefault"
-            @change="emit('options', { embedByDefault: !prefs.embedByDefault })"
-        /></label>
-        <label
-          >优先阅读模式<input
-            type="checkbox"
-            role="switch"
-            :checked="prefs.readByDefault"
-            @change="emit('options', { readByDefault: !prefs.readByDefault })"
-        /></label>
+        <div class="line">
+          默认模式
+          <div class="modes" role="group" aria-label="默认模式">
+            <button
+              :aria-pressed="prefs.startup === 'embed'"
+              @click="emit('options', { startup: 'embed' })"
+            >
+              内嵌官网
+            </button>
+            <button
+              :aria-pressed="prefs.startup === 'read'"
+              @click="emit('options', { startup: 'read' })"
+            >
+              阅读模式
+            </button>
+          </div>
+        </div>
         <div class="line">
           工具栏
           <div class="modes" role="group" aria-label="工具栏显示方式">
-            <button :aria-pressed="prefs.toolbar === 'fixed'" @click="emit('options', { toolbar: 'fixed' })">
+            <button
+              :aria-pressed="prefs.toolbar === 'fixed'"
+              @click="emit('options', { toolbar: 'fixed' })"
+            >
               固定
             </button>
-            <button :aria-pressed="prefs.toolbar === 'auto'" @click="emit('options', { toolbar: 'auto' })">
+            <button
+              :aria-pressed="prefs.toolbar === 'auto'"
+              @click="emit('options', { toolbar: 'auto' })"
+            >
               悬停显示
             </button>
           </div>
