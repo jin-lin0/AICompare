@@ -13,7 +13,7 @@ export function useFullscreen(
   function sync() {
     const el = document.fullscreenElement
     workspaceFull.value = el === document.documentElement
-    const key = el?.classList.contains('pane') ? el.id : ''
+    const key = el?.classList.contains('cell') ? el.id : ''
     if (pageFull.value && !key) return
     full.value = key
   }

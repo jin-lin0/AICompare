@@ -254,6 +254,13 @@ main.peek .toolbar.open {
   inset: 0;
   z-index: 10;
 }
+.cell:fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: white;
+}
 .pane.expanded,
 .pane:fullscreen {
   border-radius: 0;
