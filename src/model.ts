@@ -205,6 +205,7 @@ export interface Preferences {
   toolbar: ToolbarMode
   weights: Record<string, number>
   minPane: number
+  hideComposer: boolean
   fusionPosition?: number
 }
 const startups: readonly Startup[] = ['embed', 'read']
@@ -248,6 +249,7 @@ export function preferences(stored?: StoredPreferences): Preferences {
       ),
     ),
     minPane: Math.min(600, Math.max(160, Number(stored?.minPane) || 240)),
+    hideComposer: stored?.hideComposer === true,
     fusionPosition: stored?.fusionPosition,
   }
 }

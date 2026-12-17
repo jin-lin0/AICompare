@@ -241,6 +241,15 @@ function options(patch: Partial<Preferences>) {
     }
   }
 }
+function resetSettings() {
+  if (!confirm('重置所有设置？自定义网站、选择器和面板尺寸都会恢复默认。')) return
+  panels.value.forEach((p) => p.dispose())
+  forgetFusion()
+  previous.value = undefined
+  prefs.value = preferences()
+  panels.value = prefs.value.active.map((id) => createPane(resolve(id)))
+  toast('已恢复默认设置')
+}
 function savePanels(next: Pane[]) {
   panels.value = next
   options({ active: next.map((p) => p.site.id) })
@@ -445,7 +454,7 @@ function confirmReply() {
 }
 </script>
 <template>
-  <main v-if="loaded" :class="{ peek: prefs.toolbar === 'auto' }">
+  <main v-if="loaded" :class="{ peek: prefs.toolbar === 'auto', bare: prefs.hideComposer }">
     <div v-if="prefs.toolbar === 'auto'" class="peek-zone" @pointerenter="revealToolbar"></div>
     <header ref="toolbar" class="toolbar" :class="{ open: peeked }" @pointerleave="hideToolbar">
       <div class="brand"><img src="/icon.png" alt="" />AICompare</div>
@@ -530,7 +539,7 @@ function confirmReply() {
         @toast="toast"
       />
     </div>
-    <div class="composer">
+    <div v-if="!prefs.hideComposer" class="composer">
       <textarea
         ref="input"
         v-model="question"
@@ -615,6 +624,7 @@ function confirmReply() {
       :sites="sites"
       :target="target"
       @options="options"
+      @reset="resetSettings"
       @target="(s) => run(() => setTarget(s))"
       @save-site="(s) => run(() => saveSite(s))"
       @remove="(s) => run(() => removeSite(s))"

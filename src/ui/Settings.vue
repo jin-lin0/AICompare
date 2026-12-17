@@ -33,6 +33,7 @@ const emit = defineEmits<{
   remove: [s: Site]
   savePrompt: [value: string]
   options: [value: Partial<Preferences>]
+  reset: []
 }>()
 const dialog = ref<HTMLDialogElement>()
 const hostname = (url: string) => new URL(url).hostname
@@ -137,23 +138,6 @@ onMounted(() => dialog.value?.showModal())
           </div>
         </div>
         <div class="line">
-          工具栏
-          <div class="modes" role="group" aria-label="工具栏显示方式">
-            <button
-              :aria-pressed="prefs.toolbar === 'fixed'"
-              @click="emit('options', { toolbar: 'fixed' })"
-            >
-              固定
-            </button>
-            <button
-              :aria-pressed="prefs.toolbar === 'auto'"
-              @click="emit('options', { toolbar: 'auto' })"
-            >
-              悬停显示
-            </button>
-          </div>
-        </div>
-        <div class="line">
           面板全屏
           <div class="modes" role="group" aria-label="面板全屏方式">
             <button
@@ -170,8 +154,37 @@ onMounted(() => dialog.value?.showModal())
             </button>
           </div>
         </div>
+        <div class="danger-zone">
+          <button class="red" @click="emit('reset')">
+            <PhArrowCounterClockwise />重置所有设置
+          </button>
+        </div>
       </div>
       <div v-if="section === 'style'" class="options">
+        <label
+          >隐藏输入框<input
+            type="checkbox"
+            role="switch"
+            :checked="prefs.hideComposer"
+            @change="emit('options', { hideComposer: !prefs.hideComposer })"
+        /></label>
+        <div class="line">
+          工具栏
+          <div class="modes" role="group" aria-label="工具栏显示方式">
+            <button
+              :aria-pressed="prefs.toolbar === 'fixed'"
+              @click="emit('options', { toolbar: 'fixed' })"
+            >
+              固定
+            </button>
+            <button
+              :aria-pressed="prefs.toolbar === 'auto'"
+              @click="emit('options', { toolbar: 'auto' })"
+            >
+              悬停显示
+            </button>
+          </div>
+        </div>
         <div class="line">
           <label for="min-pane">面板最小尺寸</label>
           <span>{{ prefs.minPane }} px</span>

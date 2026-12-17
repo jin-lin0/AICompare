@@ -133,6 +133,12 @@ it('面板最小尺寸默认 240，限制在 160 到 600', () => {
   expect(preferences({ minPane: Number.NaN }).minPane).toBe(240)
 })
 
+it('输入框默认显示，可以隐藏', () => {
+  expect(preferences().hideComposer).toBe(false)
+  expect(preferences({ hideComposer: true }).hideComposer).toBe(true)
+  expect(preferences({ hideComposer: 'yes' as unknown as boolean }).hideComposer).toBe(false)
+})
+
 it('保存网站顺序和总结面板位置', () => {
   const { active, fusionPosition } = preferences({
     active: ['zhipu', 'gemini', 'kimi'],

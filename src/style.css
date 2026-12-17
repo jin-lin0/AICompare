@@ -158,9 +158,15 @@ main {
   border-bottom: 1px solid var(--line);
   gap: 12px;
 }
+main.bare {
+  grid-template-rows: 54px minmax(0, 1fr);
+}
 main.peek {
   position: relative;
   grid-template-rows: minmax(0, 1fr) auto;
+}
+main.peek.bare {
+  grid-template-rows: minmax(0, 1fr);
 }
 main.peek .toolbar {
   position: absolute;
@@ -875,6 +881,19 @@ dialog::backdrop {
 .line span {
   color: var(--muted);
   font-size: 12px;
+}
+.danger-zone {
+  margin-top: 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.danger-zone button {
+  width: 100%;
+  background: #fdf1f2;
+}
+.danger-zone button:hover:not(:disabled) {
+  color: #a72d3b;
+  background: #fbe3e5;
 }
 .modal .field {
   display: flex;
