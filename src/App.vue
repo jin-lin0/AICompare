@@ -117,7 +117,10 @@ function dragStart(event: PointerEvent, pane: Pane) {
   grip.addEventListener('lostpointercapture', finish)
 }
 const active = computed(() => panels.value.map((p) => p.site.id))
-const { full, workspaceFull, toggleFull, leaveWindow } = useFullscreen(toast)
+const { full, workspaceFull, toggleFull, leaveWindow } = useFullscreen(
+  toast,
+  () => prefs.value.panelFullscreen,
+)
 watch(all, (panes) => {
   if (full.value && !panes.some((p) => p.key === full.value)) void leaveWindow()
 })
@@ -464,6 +467,7 @@ function confirmReply() {
         :sites="sites"
         :active="active"
         :full="full === p.key"
+        :full-mode="prefs.panelFullscreen"
         @close="close(p)"
         @full="toggleFull(p.key)"
         @reset="reset(p)"

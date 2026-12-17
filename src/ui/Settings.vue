@@ -122,6 +122,23 @@ onMounted(() => dialog.value?.showModal())
             :checked="prefs.embedByDefault"
             @change="emit('options', { embedByDefault: !prefs.embedByDefault })"
         /></label>
+        <div class="line">
+          面板全屏
+          <div class="modes" role="group" aria-label="面板全屏方式">
+            <button
+              :aria-pressed="prefs.panelFullscreen === 'page'"
+              @click="emit('options', { panelFullscreen: 'page' })"
+            >
+              网页全屏
+            </button>
+            <button
+              :aria-pressed="prefs.panelFullscreen === 'screen'"
+              @click="emit('options', { panelFullscreen: 'screen' })"
+            >
+              整屏全屏
+            </button>
+          </div>
+        </div>
       </div>
       <div v-if="section === 'fusion'" class="options">
         <div class="line">

@@ -22,7 +22,7 @@ import {
   PhStopCircle,
   PhSlidersHorizontal,
 } from '@phosphor-icons/vue'
-import type { Site } from '../model'
+import type { Site, PanelFullscreen } from '../model'
 import { type Pane, message } from '../pane'
 import Menu from './Menu.vue'
 import SiteIcon from './SiteIcon.vue'
@@ -33,6 +33,7 @@ const props = defineProps<{
   sites: Site[]
   active: string[]
   full: boolean
+  fullMode: PanelFullscreen
   position: number
   count: number
 }>()
@@ -265,7 +266,11 @@ function scroll() {
           </button>
           <button title="阅读模式" :aria-pressed="!showFrame" @click="read = true">阅读</button>
         </div>
-        <button class="icon" :title="full ? '退出全屏' : '全屏'" @click="emit('full')">
+        <button
+          class="icon"
+          :title="full ? '退出全屏' : fullMode === 'page' ? '网页全屏' : '整屏全屏'"
+          @click="emit('full')"
+        >
           <PhArrowsInSimple v-if="full" /><PhArrowsOutSimple v-else />
         </button>
         <Menu class="icon" title="更多操作">

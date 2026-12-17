@@ -27,6 +27,7 @@ export const builtin: Site[] = [
   { id: 'gpt', name: 'ChatGPT', url: 'https://chatgpt.com/' },
 ].map((site) => ({ ...site, defaults: defaultsFor(site.id) }))
 export type Layout = 'columns' | 'grid' | 'rows'
+export type PanelFullscreen = 'page' | 'screen'
 export const defaultPrompt = `# Role：AI 多模型评审专家与答案融合引擎
 
 你是一个独立、客观、严谨的 AI 多模型评审专家。你的任务是接收用户的原始问题，以及多个 AI 模型针对该问题生成的回答，对这些回答进行质量评估、交叉验证、观点分析，最终生成一份高质量的综合答案。
@@ -197,6 +198,7 @@ export interface Preferences {
   auto: boolean
   embedByDefault: boolean
   confirmReset: boolean
+  panelFullscreen: PanelFullscreen
   fusionPosition?: number
 }
 export function preferences(stored?: Partial<Preferences>): Preferences {
@@ -219,6 +221,7 @@ export function preferences(stored?: Partial<Preferences>): Preferences {
     auto: stored?.auto ?? false,
     embedByDefault: stored?.embedByDefault ?? true,
     confirmReset: stored?.confirmReset ?? false,
+    panelFullscreen: stored?.panelFullscreen === 'page' ? 'page' : 'screen',
     fusionPosition: stored?.fusionPosition,
   }
 }

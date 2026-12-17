@@ -271,7 +271,8 @@ main {
   flex: none;
   border-bottom: 1px solid #eceef4;
 }
-.view-toggle {
+.view-toggle,
+.modes {
   display: flex;
   flex: none;
   background: #f0f1f7;
@@ -279,18 +280,27 @@ main {
   padding: 2px;
   margin: 0 5px;
 }
-.view-toggle button {
+.view-toggle button,
+.modes button {
   height: 24px;
   padding: 0 8px;
   font-size: 12px;
   color: var(--muted);
   border-radius: 6px;
 }
-.view-toggle button[aria-pressed='true'] {
+.view-toggle button[aria-pressed='true'],
+.modes button[aria-pressed='true'] {
   color: var(--purple);
   background: white;
   box-shadow: var(--shadow);
   font-weight: 600;
+}
+.modal .modes {
+  margin: 0;
+}
+.modal .modes button {
+  height: 28px;
+  padding: 0 10px;
 }
 .site-button {
   padding: 0 7px;

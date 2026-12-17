@@ -6,6 +6,7 @@ import {
   normalizeUrl,
   preferences,
   type Exchange,
+  type Preferences,
   type Source,
 } from '../src/model'
 const sources = builtin.slice(0, 2)
@@ -91,6 +92,14 @@ it('默认优先内嵌，保留用户指定的阅读模式', () => {
 it('统一新建默认不再确认，可以在通用设置中启用', () => {
   expect(preferences().confirmReset).toBe(false)
   expect(preferences({ confirmReset: true }).confirmReset).toBe(true)
+})
+
+it('面板全屏默认整屏，可以切换为网页全屏', () => {
+  expect(preferences().panelFullscreen).toBe('screen')
+  expect(preferences({ panelFullscreen: 'page' }).panelFullscreen).toBe('page')
+  expect(
+    preferences({ panelFullscreen: 'unknown' as Preferences['panelFullscreen'] }).panelFullscreen,
+  ).toBe('screen')
 })
 
 it('保存网站顺序和总结面板位置', () => {
