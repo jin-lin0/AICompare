@@ -296,9 +296,6 @@ export class BrowserLink {
       ? result.url
       : this.site.url
   }
-  async focus() {
-    await chrome.tabs.create({ url: await this.currentUrl() })
-  }
   async inspect(selectors: NonNullable<Command['selectors']>) {
     const { counts } = await this.dispatch({
       kind: 'compare',

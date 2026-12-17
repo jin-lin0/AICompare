@@ -217,10 +217,8 @@ export class Pane {
     } else if (ping?.url && /\/(sign_in|login|signin)\b/.test(ping.url)) this.status = '需登录'
   }
   async open() {
-    if (this.mode === 'reader') {
-      await this.link.openTab(true)
-      this.needsChoice = false
-    } else await this.link.focus()
+    await this.link.openTab(true)
+    this.needsChoice = false
   }
   async refresh() {
     if (this.inProgress) throw Error('请等待当前回答完成')

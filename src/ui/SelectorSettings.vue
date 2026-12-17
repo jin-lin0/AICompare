@@ -156,12 +156,14 @@ function save() {
 }
 .selectors textarea {
   font:
-    12px/1.55 ui-monospace,
+    13px/1.6 ui-monospace,
     Menlo,
     Consolas,
     monospace;
   resize: vertical;
-  min-height: 56px;
+  field-sizing: content;
+  min-height: 72px;
+  max-height: 200px;
   overflow-wrap: anywhere;
   scrollbar-width: thin;
 }

@@ -755,7 +755,7 @@ dialog {
   background: white;
   border-radius: 20px;
   box-shadow: 0 20px 70px #1924542e;
-  width: min(488px, 94vw);
+  width: min(620px, 94vw);
 }
 dialog::backdrop {
   background: #14173354;

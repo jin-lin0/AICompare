@@ -293,15 +293,12 @@ function scroll() {
           >
             <PhBrowser />切换到内嵌官网
           </button>
-          <button v-if="!pane.tabControls" @click="run(() => pane.open())">
-            <PhArrowSquareOut />在新标签页打开
-          </button>
           <button
             v-if="!pane.tabMode && !pane.tabOnly"
             :disabled="pane.inProgress"
             @click="run(() => pane.login())"
           >
-            <PhBrowser />使用官网标签页登录
+            <PhBrowser />使用官网标签页
           </button>
           <template v-if="count > 1 && !full">
             <hr />
