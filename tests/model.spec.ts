@@ -94,6 +94,12 @@ it('统一新建默认不再确认，可以在通用设置中启用', () => {
   expect(preferences({ confirmReset: true }).confirmReset).toBe(true)
 })
 
+it('工具栏默认固定，可以改为悬停显示', () => {
+  expect(preferences().toolbar).toBe('fixed')
+  expect(preferences({ toolbar: 'auto' }).toolbar).toBe('auto')
+  expect(preferences({ toolbar: 'unknown' as Preferences['toolbar'] }).toolbar).toBe('fixed')
+})
+
 it('默认显示内嵌官网，可以改为优先阅读模式', () => {
   expect(preferences().readByDefault).toBe(false)
   expect(preferences({ readByDefault: true }).readByDefault).toBe(true)

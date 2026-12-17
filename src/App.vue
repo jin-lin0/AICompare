@@ -151,6 +151,32 @@ const inspectSelectors: InspectSelectors = async (id, selectors) => {
   return pane.link.inspect(selectors)
 }
 const notice = ref('')
+const peeked = ref(false)
+const toolbar = ref<HTMLElement>()
+let peekTimer = 0
+function revealToolbar() {
+  clearTimeout(peekTimer)
+  peeked.value = true
+}
+function hideToolbar() {
+  clearTimeout(peekTimer)
+  peekTimer = window.setTimeout(() => {
+    if (!document.querySelector(':popover-open,dialog[open]')) peeked.value = false
+  }, 220)
+}
+function trackPointer(e: PointerEvent) {
+  if (!peeked.value || document.querySelector(':popover-open,dialog[open]')) return
+  const rect = toolbar.value?.getBoundingClientRect()
+  if (!rect || e.clientY > rect.bottom) peeked.value = false
+}
+onMounted(() => window.addEventListener('pointermove', trackPointer, { passive: true }))
+onBeforeUnmount(() => window.removeEventListener('pointermove', trackPointer))
+watch(
+  () => prefs.value.toolbar,
+  (value) => {
+    if (value === 'fixed') peeked.value = false
+  },
+)
 const loaded = ref(false)
 const locked = ref(false)
 const selected = computed(() => panels.value.filter((p) => p.selected))
@@ -396,8 +422,9 @@ function confirmReply() {
 }
 </script>
 <template>
-  <main v-if="loaded">
-    <header class="toolbar">
+  <main v-if="loaded" :class="{ peek: prefs.toolbar === 'auto' }">
+    <div v-if="prefs.toolbar === 'auto'" class="peek-zone" @pointerenter="revealToolbar"></div>
+    <header ref="toolbar" class="toolbar" :class="{ open: peeked }" @pointerleave="hideToolbar">
       <div class="brand"><img src="/icon.png" alt="" />AICompare</div>
       <div class="divider"></div>
       <button

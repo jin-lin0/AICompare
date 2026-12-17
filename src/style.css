@@ -158,6 +158,34 @@ main {
   border-bottom: 1px solid var(--line);
   gap: 12px;
 }
+main.peek {
+  position: relative;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+main.peek .toolbar {
+  position: absolute;
+  top: 0;
+  right: -14px;
+  left: -14px;
+  height: 54px;
+  margin: 0;
+  z-index: 6;
+  transform: translateY(-100%);
+  box-shadow: 0 8px 22px #1d214a12;
+  transition: transform 0.18s ease;
+}
+main.peek .toolbar.open {
+  transform: none;
+}
+/* 工具栏收起后的顶部感应条，指针进入即唤出。 */
+.peek-zone {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 8px;
+  z-index: 5;
+}
 .toolbar .tools {
   gap: 5px;
 }
