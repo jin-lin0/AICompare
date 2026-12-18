@@ -170,6 +170,14 @@ export class Pane {
   loadFrame(url: string) {
     clearTimeout(this.deadline)
     this.frameError = ''
+    // 千问首页的复合 CSP 限制了嵌入，聊天页使用独立的响应策略。
+    if (this.site.id === 'qwen') {
+      const entry = new URL(url)
+      if (entry.origin === new URL(this.site.url).origin && entry.pathname === '/') {
+        entry.pathname = '/chat/'
+        url = entry.href
+      }
+    }
     this.frameUrl = url
     this.needsChoice = false
     this.tabMode = false

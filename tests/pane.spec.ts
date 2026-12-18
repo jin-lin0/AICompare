@@ -191,6 +191,42 @@ describe('受限网站的会话选择', () => {
   })
 })
 
+describe('千问内嵌入口', () => {
+  const qwen = builtin.find((s) => s.id === 'qwen')!
+  it.each([false, true])(
+    '新建面板直接加载聊天页，普通标签页仍使用官网首页，是否总结 %s',
+    async (fusion) => {
+      const p = new Pane(qwen, true, fusion)
+      vi.mocked(p.link.currentUrl).mockResolvedValue(qwen.url)
+      await p.init()
+      try {
+        expect(p.mode).toBe('framed')
+        expect(p.frameUrl).toBe('https://www.qianwen.com/chat/')
+        expect(qwen.url).toBe('https://www.qianwen.com/')
+        expect(p.link.openTab).not.toHaveBeenCalled()
+      } finally {
+        p.dispose()
+      }
+    },
+  )
+
+  it('刷新时保留已有会话，回到首页后再次使用聊天入口', async () => {
+    const p = new Pane(qwen, true, false)
+    const chat = 'https://www.qianwen.com/chat/example?from=recent#answer'
+    vi.mocked(p.link.currentUrl)
+      .mockResolvedValueOnce(chat)
+      .mockResolvedValueOnce(qwen.url + '?from=home#new')
+    await p.init()
+    try {
+      expect(p.frameUrl).toBe(chat)
+      await p.refresh()
+      expect(p.frameUrl).toBe('https://www.qianwen.com/chat/?from=home#new')
+    } finally {
+      p.dispose()
+    }
+  })
+})
+
 describe('Gemini 官网', () => {
   const gemini = builtin.find((s) => s.id === 'gemini')!
   beforeEach(() => vi.useFakeTimers())
