@@ -2,6 +2,15 @@
 
 AskOrbit 是一款 Chrome 扩展（MV3）。一次向多个 AI 网站提问，并排对比回答，让各家 AI 相互评审，再指定其中一家总结。
 
+![在 AskOrbit 中同时向 DeepSeek 和豆包提问，左右两栏分别显示回答和搜索进度](docs/screenshots/parallel-chat.png)
+
+<details>
+<summary>查看新建会话时的双栏工作台</summary>
+
+![DeepSeek 和豆包的官网并排显示，底部共用一个提问框](docs/screenshots/workspace.png)
+
+</details>
+
 ## 功能
 
 - **多面板对比**：每个面板内嵌一个 AI 网站，三种布局（并排 / 网格 / 上下），面板可拖动排序，也可以拖面板边界按任意比例调整大小，双击分隔条恢复等分。
@@ -50,6 +59,7 @@ src/
 ├── ui/              面板、设置、选择器编辑等界面组件
 └── browser/         后台脚本、内容脚本桥接、标签页通道、回答解析
 public/              manifest、图标等静态资源
+docs/screenshots/    README 截图，不随扩展打包
 tests/               vitest 用例
 dist/                构建产物（加载到浏览器的就是这个目录）
 ```
