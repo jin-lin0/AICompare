@@ -8,10 +8,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 export function access(site: Site) {
   return chrome.permissions.contains({ origins: [pattern(site)] })
 }
-export async function requestAccess(site: Site) {
-  if (!(await chrome.permissions.request({ origins: [pattern(site)] })))
-    throw new Error('需要允许访问 ' + site.name)
-  await register(site)
+export async function requestAccess(site: Site, ...others: Site[]) {
+  const sites = [site, ...others]
+  const origins = [...new Set(sites.map(pattern))]
+  if (!(await chrome.permissions.request({ origins })))
+    throw new Error('需要允许访问 ' + sites.map((s) => s.name).join('、'))
+  await Promise.all(sites.map(register))
 }
 export async function revoke(site: Site) {
   if (['chat.deepseek.com', 'www.doubao.com'].includes(new URL(site.url).hostname)) return
@@ -173,7 +175,33 @@ export async function pair(site: Site, frame: HTMLIFrameElement): Promise<Endpoi
 // A comparison and its fusion pane must never write into the same document.
 const boundTabs = new Set<number>()
 export class BrowserLink {
-  private end?: Endpoint
+  private readonly endpoint = shallowRef<Endpoint>()
+  private get end() {
+    return this.endpoint.value
+  }
+  private set end(value: Endpoint | undefined) {
+    this.endpoint.value = value
+  }
+  listenShortcuts(codes: string[], onKey: (code: string) => void) {
+    const end = this.end
+    if (!end?.documentId || this.closed) return
+    const port = chrome.tabs.connect(end.tabId, {
+      name: 'compare:shortcuts',
+      documentId: end.documentId,
+    })
+    const receive = (code: string) => {
+      if (this.end === end && codes.includes(code)) onKey(code)
+    }
+    port.onMessage.addListener(receive)
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError
+    })
+    port.postMessage(codes)
+    return () => {
+      port.onMessage.removeListener(receive)
+      port.disconnect()
+    }
+  }
   private closed = false
   private readonly selection = shallowRef<TabChoice>()
   private owned = false
@@ -242,6 +270,9 @@ export class BrowserLink {
   }
   get hasTab() {
     return !!this.fallback
+  }
+  get frameDocumentId() {
+    return this.end?.documentId
   }
   get connected() {
     return !!this.end

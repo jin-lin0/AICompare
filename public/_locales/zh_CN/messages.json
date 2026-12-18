@@ -1,0 +1,7 @@
+{
+  "extensionName": { "message": "AskOrbit - 多 AI 对话、对比与讨论" },
+  "extensionDescription": {
+    "message": "一次提问，多种视角。并排对比多个 AI 网站的回答，让它们相互评审，再指定一个 AI 总结共识与分歧。"
+  },
+  "actionTitle": { "message": "打开 AskOrbit" }
+}

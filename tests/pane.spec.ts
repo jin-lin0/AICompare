@@ -53,15 +53,54 @@ describe('内嵌网页的回答状态', () => {
     expect(pane.reply).toMatchObject({ stage: 'done', text: result.text })
     expect(pane.link.openTab).not.toHaveBeenCalled()
   })
-  it('没有生成信号或回答时及时停止等待，不重复提交', async () => {
+  it('没有生成信号时按自定义时限停止等待，不重复提交', async () => {
+    pane.replyTimeoutMinutes = 1
     const pending = ask(() => ({ text: '', busy: false }))
-    await vi.advanceTimersByTimeAsync(20500)
+    await vi.advanceTimersByTimeAsync(59_500)
+    expect(pane.inProgress).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
     await pending
     expect(pane.reply?.error).toContain('未读到回答')
     expect(pane.inProgress).toBe(false)
     expect(
       vi.mocked(pane.link.request).mock.calls.filter(([action]) => action === 'send'),
     ).toHaveLength(1)
+  })
+  it('默认等待五分钟，元宝即使没有生成标记也能在旧超时后读到正文', async () => {
+    pane.site = builtin.find((s) => s.id === 'yuanbao')!
+    let text = ''
+    const pending = ask(() => ({ text, busy: false }))
+    await vi.advanceTimersByTimeAsync(299_000)
+    expect(pane.inProgress).toBe(true)
+    text = '长时间思考后的答案'
+    await vi.advanceTimersByTimeAsync(4000)
+    await pending
+    expect(pane.reply).toMatchObject({ text, stage: 'done' })
+  })
+  it('正文有进展就重新计时，持续输出超过六分钟仍能完成', async () => {
+    pane.replyTimeoutMinutes = 2
+    let result = { text: '', busy: true }
+    const pending = ask(() => result)
+    for (let i = 1; i <= 4; i++) {
+      await vi.advanceTimersByTimeAsync(100_000)
+      expect(pane.inProgress).toBe(true)
+      result = { text: '进度' + i, busy: true }
+    }
+    result = { text: '完整', busy: false }
+    await vi.advanceTimersByTimeAsync(2000)
+    await pending
+    expect(pane.reply).toMatchObject({ text: '完整', stage: 'done' })
+  })
+  it('停止更新超过设置时限不把中间结果当作已完成', async () => {
+    pane.replyTimeoutMinutes = 1
+    const pending = ask(() => ({ text: '片段', busy: true }))
+    await vi.advanceTimersByTimeAsync(61_000)
+    await pending
+    expect(pane.reply).toMatchObject({
+      stage: 'failed',
+      text: '片段',
+      error: '生成状态未更新，请查看官网',
+    })
   })
   it('官网仍在思考时允许延迟首段', async () => {
     let result = { text: '', busy: true }
@@ -72,6 +111,24 @@ describe('内嵌网页的回答状态', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await pending
     expect(pane.reply?.stage).toBe('done')
+  })
+  it('补读时官网已切换会话，不能把其他回答带入总结', async () => {
+    Object.assign(pane.link, { frameDocumentId: 'same-frame' })
+    pane.replyTimeoutMinutes = 1
+    let result: Result = { text: '', url: pane.site.url + 'chat/1' }
+    const pending = ask(() => result)
+    await vi.advanceTimersByTimeAsync(61_000)
+    await pending
+    expect(pane.canReread).toBe(true)
+    result = { text: '别的会话', url: pane.site.url + 'chat/2' }
+    const recovered = pane.reread(true)
+    await vi.advanceTimersByTimeAsync(500)
+    await recovered
+    expect(pane.reply).toMatchObject({
+      stage: 'failed',
+      text: '',
+      error: '官网会话已切换，请核对后补录',
+    })
   })
   it('完整加载后再次握手丢失，不断开仍可用的原文档', async () => {
     vi.mocked(pane.link.frameAlive).mockResolvedValue(true)
@@ -292,6 +349,7 @@ describe('官网回答同步', () => {
       false,
     )
     p.useTab()
+    p.replyTimeoutMinutes = 1
     Object.assign(p.link, { tab: { id: 5 }, hasTab: true })
     return p
   }

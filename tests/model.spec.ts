@@ -147,3 +147,13 @@ it('保存网站顺序和总结面板位置', () => {
   expect(active).toEqual(['zhipu', 'gemini', 'kimi'])
   expect(fusionPosition).toBe(0)
 })
+
+it('回答无更新超时默认为 5 分钟，只接受 1 到 30 的整数', () => {
+  expect(preferences().replyTimeoutMinutes).toBe(5)
+  for (const minutes of [1, 7, 30]) {
+    expect(preferences({ replyTimeoutMinutes: minutes }).replyTimeoutMinutes).toBe(minutes)
+  }
+  for (const minutes of [0, -1, 31, 1.3, NaN, Infinity, '10', null]) {
+    expect(preferences({ replyTimeoutMinutes: minutes as number }).replyTimeoutMinutes).toBe(5)
+  }
+})

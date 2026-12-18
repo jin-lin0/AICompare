@@ -222,3 +222,35 @@ it('不导航用户自己的 Gemini 标签页，停止等待后也不再轮询',
   expect(update).not.toHaveBeenCalled()
   link.dispose()
 })
+
+it('内嵌快捷键绑定当前文档，跳转后旧面板不能操作工作台，普通标签页不绑定', async () => {
+  const message = vi.fn()
+  const port = {
+    postMessage: vi.fn(),
+    disconnect: vi.fn(),
+    onMessage: { addListener: message, removeListener: vi.fn() },
+    onDisconnect: { addListener: vi.fn() },
+  }
+  const connect = vi.fn(() => port)
+  vi.stubGlobal('chrome', {
+    runtime: { id: 'ext', onMessage: { addListener: vi.fn() } },
+    tabs: { getCurrent: async () => ({ id: 42 }), connect },
+  })
+  const { BrowserLink } = await import('../src/browser/link')
+  const link = new BrowserLink(builtin[0])
+  const onKey = vi.fn()
+  link.attach({ tabId: 12 })
+  expect(link.listenShortcuts(['KeyL'], onKey)).toBeUndefined()
+  link.attach({ tabId: 42, documentId: 'doc1' })
+  const stop = link.listenShortcuts(['KeyL'], onKey)
+  expect(connect).toHaveBeenCalledWith(42, { documentId: 'doc1', name: 'compare:shortcuts' })
+  expect(port.postMessage).toHaveBeenCalledWith(['KeyL'])
+  const receive = message.mock.calls[0][0]
+  receive('KeyL')
+  receive('KeyN')
+  link.attach({ tabId: 42, documentId: 'doc2' })
+  receive('KeyL')
+  expect(onKey).toHaveBeenCalledTimes(1)
+  stop!()
+  expect(port.disconnect).toHaveBeenCalledOnce()
+})

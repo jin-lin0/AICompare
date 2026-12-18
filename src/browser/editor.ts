@@ -313,7 +313,7 @@ export function answerNodes(site: Site) {
   return []
 }
 export function snapshot(site: Site): Snapshot {
-  if (site.id === 'gpt' || site.id === 'grok') return readTurn(site, toMarkdown)
+  if (site.defaults?.question || site.question) return readTurn(site, toMarkdown)
   const nodes = answerNodes(site)
   const last = nodes.at(-1)
   if (!last) return { count: 0, text: '' }

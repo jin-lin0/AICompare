@@ -1,3 +1,4 @@
+import { forwardShortcuts } from './frameShortcuts'
 import type { Command, Result, Site } from '../model'
 import { busy, blocker, editor, snapshot, submit } from './editor'
 import { hasReply, readIssue, sameQuestion, type Snapshot } from './turn'
@@ -27,7 +28,7 @@ let pending:
   | { id: string; initial: ReturnType<typeof snapshot>; site: Site; time: number; text: string }
   | undefined
 function generating(current: Snapshot, site: Site) {
-  return !!current.waiting || (!current.complete && busy(site))
+  return !!current.waiting || ((!current.complete || site.id === 'yuanbao') && busy(site))
 }
 let sending = false
 async function handle(cmd: Command): Promise<Result> {
@@ -111,18 +112,19 @@ async function handle(cmd: Command): Promise<Result> {
   if (!pending || cmd.id !== pending.id || cmd.site.id !== pending.site.id)
     return { error: '对话页面已刷新' }
   const { initial } = pending
-  const site = tracked ? cmd.site : pending.site
+  const anchored = tracked || cmd.site.id === 'yuanbao'
+  const site = anchored ? cmd.site : pending.site
   const current = snapshot(site)
   // A changed selector may match a different previous reply. Require the prompt when re-reading.
   if (
-    tracked &&
+    anchored &&
     (site.answer !== pending.site.answer ||
       site.content !== pending.site.content ||
       site.question !== pending.site.question) &&
     !sameQuestion(current.user, pending.text)
   )
     return { error: current.user ? '官网问题与本轮不符' : '未识别到官网问题' }
-  const changed = tracked
+  const changed = anchored
     ? hasReply(initial, current, pending.text)
     : current.count > initial.count ||
       (current.count === initial.count && current.text !== initial.text)
@@ -139,15 +141,26 @@ async function handle(cmd: Command): Promise<Result> {
   return {
     text: changed ? current.text : '',
     busy: isBusy,
+    complete: current.complete,
     readIssue: !changed && site.id === 'gpt' ? readIssue(current, pending.text) : undefined,
     url: location.href,
   }
 }
 type Probe = { kind: 'compare:probe'; panel: string; key: string }
 // Registration can race an in-place connection to an already open tab.
-const isolated = globalThis as typeof globalThis & { aiCompareListening?: boolean }
-if (!isolated.aiCompareListening) {
-  isolated.aiCompareListening = true
+const isolated = globalThis as typeof globalThis & { askOrbitListening?: boolean }
+if (!isolated.askOrbitListening) {
+  isolated.askOrbitListening = true
+  if (window !== window.top && window.parent === window.top) {
+    chrome.runtime.onConnect.addListener((port) => {
+      if (
+        port.name === 'compare:shortcuts' &&
+        port.sender?.id === chrome.runtime.id &&
+        port.sender.origin === parentOrigin
+      )
+        forwardShortcuts(port, window)
+    })
+  }
   chrome.runtime.onMessage.addListener((command: Command | Probe, sender, respond) => {
     if (sender.id !== chrome.runtime.id || sender.origin !== parentOrigin) return
     if (command.kind === 'compare:probe') {

@@ -4,6 +4,11 @@ import {
   PhCaretDown,
   PhCheck,
   PhGearSix,
+  PhStack,
+  PhChatsCircle,
+  PhListChecks,
+  PhStopCircle,
+  PhFloppyDisk,
   PhPlus,
   PhSquaresFour,
   PhColumns,
@@ -22,6 +27,7 @@ import {
   saveSelectors,
   setSelectors,
   compose,
+  reviewRound,
   preferences,
   type Site,
   type Round,
@@ -36,6 +42,16 @@ import Menu from './ui/Menu.vue'
 import Panel from './ui/Panel.vue'
 import SiteIcon from './ui/SiteIcon.vue'
 import Settings from './ui/Settings.vue'
+import Presets from './ui/Presets.vue'
+import QuestionInput from './ui/QuestionInput.vue'
+import {
+  command,
+  presetShortcuts,
+  workspaceShortcuts,
+  shortcutLabel,
+  type ShortcutAction,
+} from './shortcuts'
+import { matchesPreset, readLibrary, selectedSummary, summaries, type Preset } from './library'
 import { useFullscreen } from './ui/useFullscreen'
 
 const prefs = ref(preferences())
@@ -141,20 +157,48 @@ const { full, workspaceFull, toggleFull, leaveWindow } = useFullscreen(
   toast,
   () => prefs.value.panelFullscreen,
 )
+watch(
+  [all, () => prefs.value.replyTimeoutMinutes],
+  ([panes, minutes]) => {
+    for (const pane of panes) pane.replyTimeoutMinutes = minutes
+  },
+  { flush: 'sync' },
+)
 watch(all, (panes) => {
   if (full.value && !panes.some((p) => p.key === full.value)) void leaveWindow()
 })
 const question = ref('')
 const clipboard = navigator.clipboard
 const previous = shallowRef<Round>()
-const input = ref<HTMLTextAreaElement>()
+const input = ref<InstanceType<typeof QuestionInput>>()
+const presetsOpen = ref(false)
+const activePreset = computed(() => prefs.value.presets.find((p) => matchesPreset(prefs.value, p)))
+const summary = computed(() => selectedSummary(prefs.value))
+const discussion = ref(false)
+const preview = ref<HTMLDialogElement>()
+const phase = ref('')
+const modes = [
+  { id: 'normal', text: '普通提问', icon: PhPaperPlaneTilt },
+  { id: 'auto', text: '自动总结', icon: PhSparkle },
+  { id: 'discuss', text: '讨论模式', icon: PhChatsCircle },
+] as const
+const mode = computed(() => (discussion.value ? modes[2] : prefs.value.auto ? modes[1] : modes[0]))
+function selectMode(id: string) {
+  discussion.value = id === 'discuss'
+  prefs.value.auto = id === 'auto'
+}
 const settings = ref('')
 const selectorSite = ref('')
+function openSettings(section: string) {
+  if (phase.value) return toast('请先停止讨论')
+  settings.value = section
+}
 function openSelectors(id: string) {
   selectorSite.value = id
-  settings.value = 'selectors'
+  openSettings('selectors')
 }
 function applySelectors(id: string, values: SelectorValues) {
+  if (phase.value) return toast('请先停止讨论')
   saveSelectors(prefs.value, id, values)
   // The active pane and its browser connection share a Site for the entire session.
   for (const pane of all.value) {
@@ -203,8 +247,16 @@ watch(
 )
 const loaded = ref(false)
 const locked = ref(false)
-const selected = computed(() => panels.value.filter((p) => p.selected))
-const busy = computed(() => locked.value || all.value.some((p) => p.inProgress))
+const selected = computed(() =>
+  panels.value.filter((p) => !prefs.value.excluded.includes(p.site.id)),
+)
+function toggleRecipient(id: string) {
+  const { excluded } = prefs.value
+  prefs.value.excluded = excluded.includes(id)
+    ? excluded.filter((k) => k !== id)
+    : [...excluded, id]
+}
+const busy = computed(() => !!phase.value || locked.value || all.value.some((p) => p.inProgress))
 const layouts = [
   { id: 'columns', text: '并排', icon: PhColumns },
   { id: 'grid', text: '网格', icon: PhSquaresFour },
@@ -232,7 +284,8 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 function options(patch: Partial<Preferences>) {
-  Object.assign(prefs.value, patch)
+  if (patch.auto !== undefined) discussion.value = false
+  prefs.value = { ...prefs.value, ...patch }
   if (patch.startup === 'embed') {
     // Keep open conversations and drafts in their current browser context.
     for (const pane of panels.value) {
@@ -242,7 +295,9 @@ function options(patch: Partial<Preferences>) {
   }
 }
 function resetSettings() {
-  if (!confirm('重置所有设置？自定义网站、选择器和面板尺寸都会恢复默认。')) return
+  if (busy.value) return toast('请等待本轮完成')
+  if (!confirm('重置所有设置？网站组合、模板、自定义网站、选择器和面板尺寸都会恢复默认。')) return
+  discussion.value = false
   panels.value.forEach((p) => p.dispose())
   forgetFusion()
   previous.value = undefined
@@ -252,7 +307,62 @@ function resetSettings() {
 }
 function savePanels(next: Pane[]) {
   panels.value = next
-  options({ active: next.map((p) => p.site.id) })
+  const ids = next.map((p) => p.site.id)
+  options({ active: ids, excluded: prefs.value.excluded.filter((id) => ids.includes(id)) })
+}
+async function applyPreset(p: Preset) {
+  if (busy.value) return
+  presetsOpen.value = false
+  const before = panels.value
+  const removing = before.filter((pane) => !p.active.includes(pane.site.id))
+  const dropSummary =
+    merged.value &&
+    (merged.value.site.id !== p.target ||
+      removing.some((pane) => previous.value?.sources.some((s) => s.id === pane.site.id)))
+  const names = removing.map((pane) => pane.name)
+  if (dropSummary && merged.value) names.push(merged.value.name)
+  if (
+    names.length &&
+    !confirm(
+      '切换到「' + p.name + '」会关闭 ' + names.join('、') + '，未保存的草稿可能丢失。继续？',
+    )
+  )
+    return
+  const ids = [...new Set([...p.active, p.target])]
+  locked.value = true
+  try {
+    const [site, ...rest] = ids.map(resolve)
+    await requestAccess(site, ...rest)
+    if (
+      before !== panels.value ||
+      all.value.some((pane) => pane.inProgress) ||
+      !prefs.value.presets.includes(p)
+    )
+      return
+    const next = p.active.map(
+      (id) => before.find((pane) => pane.site.id === id) ?? createPane(resolve(id)),
+    )
+    for (const pane of removing) {
+      invalidate(pane)
+      pane.dispose()
+    }
+    if (dropSummary) forgetFusion()
+    const weights = { ...prefs.value.weights }
+    for (const key of [...p.active, p.target + ':fusion']) delete weights[key]
+    panels.value = next
+    options({
+      active: [...p.active],
+      excluded: [...p.excluded],
+      weights: { ...weights, ...p.weights },
+      layout: p.layout,
+      target: p.target,
+      summaryId: p.summaryId,
+      fusionPosition: p.fusionPosition,
+    })
+    toast('已切换到「' + p.name + '」')
+  } finally {
+    locked.value = false
+  }
 }
 function setLayout(id: Layout) {
   prefs.value.layout = id
@@ -273,13 +383,23 @@ onMounted(async () => {
   prefs.value = preferences(saved.preferences as Partial<Preferences>)
   panels.value = prefs.value.active.map((id) => createPane(resolve(id)))
   loaded.value = true
+  window.addEventListener('keydown', shortcut, true)
+  window.addEventListener('pagehide', disposeWorkspace)
+  await nextTick()
   input.value?.focus()
 })
 onBeforeUnmount(() => {
-  all.value.forEach((p) => p.dispose())
+  window.removeEventListener('keydown', shortcut, true)
+  window.removeEventListener('pagehide', disposeWorkspace)
+  clearTimeout(timer)
+  clearTimeout(peekTimer)
+  disposeWorkspace()
 })
-// Clear helper tabs on workspace navigation/reload, as well as on tab close.
-window.addEventListener('pagehide', () => all.value.forEach((p) => p.dispose()))
+function disposeWorkspace() {
+  previous.value = undefined
+  phase.value = ''
+  all.value.forEach((p) => p.dispose())
+}
 function forgetFusion() {
   merged.value?.dispose()
   merged.value = undefined
@@ -288,6 +408,7 @@ function invalidate(pane: Pane) {
   if (previous.value?.sources.some((s) => s.id === pane.site.id)) previous.value = undefined
 }
 function close(pane: Pane) {
+  if (phase.value) return toast('请先停止讨论')
   if (pane.fusion) return forgetFusion()
   if (panels.value.length === 1) return toast('至少保留一个网站')
   if (pane.inProgress && !confirm('关闭正在生成的面板？')) return
@@ -296,6 +417,7 @@ function close(pane: Pane) {
   savePanels(panels.value.filter((p) => p !== pane))
 }
 function reset(pane: Pane) {
+  if (phase.value) return toast('请先停止讨论')
   if (pane.inProgress) return
   if (!pane.fusion) invalidate(pane)
   pane.reset()
@@ -309,6 +431,7 @@ function resetAll() {
   input.value?.focus()
 }
 async function choose(s: Site, replace?: Pane) {
+  if (phase.value) throw Error('请先停止讨论')
   if (replace?.site.id === s.id) return
   if (replace?.fusion) {
     await setTarget(s)
@@ -319,7 +442,7 @@ async function choose(s: Site, replace?: Pane) {
     return
   }
   await requestAccess(s)
-  if (active.value.includes(s.id)) return
+  if (phase.value || active.value.includes(s.id)) return
   const pane = createPane(resolve(s.id))
   if (replace) {
     replace.dispose()
@@ -368,31 +491,117 @@ async function removeSite(s: Site) {
   if (merged.value?.site.id === s.id) forgetFusion()
   if (prefs.value.target === s.id) prefs.value.target = 'deepseek'
   prefs.value.sites = prefs.value.sites.filter((t) => t.id !== s.id)
+  prefs.value.presets = readLibrary(prefs.value, new Set(sites.value.map((s) => s.id))).presets
   if (!sites.value.some((t) => new URL(t.url).origin === new URL(s.url).origin)) await revoke(s)
 }
 
-function resize() {
-  if (!input.value) return
-  input.value.style.height = 'auto'
-  input.value.style.height = Math.min(input.value.scrollHeight, 160) + 'px'
+const bindings = computed(() => {
+  const actions = new Map<string, ShortcutAction>()
+  const p = prefs.value
+  if (p.shortcuts) {
+    for (const [action] of [...workspaceShortcuts, ...presetShortcuts.slice(0, p.presets.length)]) {
+      actions.set(p[action], action)
+    }
+  }
+  return actions
+})
+const shortcutCodes = computed(() => [...bindings.value.keys()])
+function presetKey(index: number) {
+  const slot = presetShortcuts[index]
+  return prefs.value.shortcuts && slot ? shortcutLabel(prefs.value[slot[0]]) : ''
 }
-function keydown(e: KeyboardEvent) {
-  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.keyCode === 229) return
-  if (prefs.value.enter || e.metaKey || e.ctrlKey) {
-    e.preventDefault()
-    void run(send)
+function cycleLayout() {
+  const narrow = window.innerWidth <= 780
+  const current = layout.value.id
+  if (all.value.length === 2 || narrow) {
+    const stacked = current === 'rows' || (narrow && current === 'grid')
+    setLayout(stacked ? 'columns' : 'rows')
+  } else {
+    setLayout(layouts[(layouts.indexOf(layout.value) + 1) % layouts.length].id)
+  }
+  toast(layout.value.text + '布局')
+}
+function shortcut(e: KeyboardEvent) {
+  const code = command(e)
+  if (
+    !code ||
+    (e.target instanceof HTMLElement && e.target.closest('.menu,dialog,[contenteditable=true]'))
+  )
+    return
+  dispatchShortcut(code, e)
+}
+function dispatchShortcut(code: string, event?: KeyboardEvent) {
+  const action = bindings.value.get(code)
+  if (
+    !action ||
+    (full.value && action !== 'fullscreenShortcut') ||
+    settings.value ||
+    presetsOpen.value ||
+    manual.value ||
+    preview.value?.open
+  )
+    return
+  if (document.querySelector('button[aria-expanded="true"] + .menu[popover]')) return
+  event?.preventDefault()
+  if (event?.repeat) return
+  switch (action) {
+    case 'focusShortcut':
+    case 'templatesShortcut':
+      if (prefs.value.hideComposer) prefs.value.hideComposer = false
+      nextTick(() =>
+        action === 'focusShortcut' ? input.value?.focus() : input.value?.openTemplates(),
+      )
+      break
+    case 'summaryShortcut':
+      void run(fuse)
+      break
+    case 'newChatShortcut':
+      resetAll()
+      break
+    case 'fullscreenShortcut':
+      void toggleFull()
+      break
+    case 'layoutShortcut':
+      cycleLayout()
+      break
+    default: {
+      const preset = prefs.value.presets[presetShortcuts.findIndex(([key]) => key === action)]
+      if (preset) void run(() => applyPreset(preset))
+    }
   }
 }
-async function send() {
+function deliver(p: Pane, round: Round) {
+  const review = round.reviews?.get(p.site.id)
+  return review
+    ? p.send(round.id, review, '交叉评审 · ' + round.question)
+    : p.send(round.id, round.question)
+}
+function stopDiscussion() {
+  if (!phase.value) return
+  phase.value = ''
+  all.value.forEach((p) => p.stopWaiting())
+  toast('已停止讨论，已发送的请求可能仍在官网生成')
+}
+function confirmDiscussion() {
+  preview.value?.close()
+  void run(() => send(true))
+}
+async function send(confirmed = false) {
   if (!allowSend.value) return
   const recipients = selected.value
-  if (!recipients.length) return
+  const discuss = discussion.value
+  if (discuss && recipients.length < 2) return toast('讨论至少需要两个网站')
   const pending = recipients.find((p) => p.needsChoice && !p.connecting)
   if (pending) {
     document.getElementById(pending.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     return toast('请先选择' + pending.name + '的官网标签页')
   }
-  const round = {
+  if (discuss && !confirmed) return preview.value?.showModal()
+  const site = target.value
+  const template = summary.value.text
+  const auto = prefs.value.auto
+  const sessions = recipients.map((p) => p.session)
+  let round: Round = {
     id: crypto.randomUUID(),
     question: question.value.trim(),
     sources: recipients.map((p) => p.site),
@@ -400,34 +609,69 @@ async function send() {
   previous.value = round
   forgetFusion()
   question.value = ''
-  await nextTick()
-  resize()
-  await Promise.all(recipients.map((p) => p.send(round.id, round.question)))
-  if (previous.value !== round) return
-  if (recipients.every((p) => p.reply?.stage === 'failed' && !p.reply.sent) && !question.value) {
-    question.value = round.question
-    await nextTick()
-    resize()
+  if (discuss) phase.value = '1/3 独立回答'
+  const current = () =>
+    previous.value === round &&
+    (!discuss || (!!phase.value && recipients.every((p, i) => p.session === sessions[i])))
+  try {
+    await Promise.all(recipients.map((p) => deliver(p, round)))
+    if (!current()) return
+    if (recipients.every((p) => p.reply?.stage === 'failed' && !p.reply.sent) && !question.value)
+      question.value = round.question
+    if (discuss) {
+      round = reviewRound(round, recipients)
+      previous.value = round
+      phase.value = '2/3 交叉评审'
+      await Promise.all(recipients.map((p) => deliver(p, round)))
+      if (!current()) return
+      phase.value = '3/3 生成总结'
+      await sendSummary(site, template, round, current)
+    } else if (
+      auto &&
+      recipients.every((p) => p.reply?.id === round.id && p.reply.stage === 'done')
+    ) {
+      await sendSummary(site, template, round, current)
+    }
+  } finally {
+    if (discuss && previous.value === round) phase.value = ''
   }
-  if (
-    prefs.value.auto &&
-    recipients.every((p) => p.reply?.id === round.id && p.reply.stage === 'done')
-  )
-    await fuse()
 }
 async function fuse() {
   const round = previous.value
   if (!round) throw Error('请先发送问题')
   if (busy.value) return
-  const prompt = compose(prefs.value.prompt, round, panels.value)
   const site = target.value
+  const template = summary.value.text
+  const failed = panels.value.filter(
+    (p) =>
+      p.reply?.id === round.id &&
+      p.reply.stage === 'failed' &&
+      round.sources.some((s) => s.id === p.site.id),
+  )
+  if (failed.length) {
+    await Promise.all(failed.map((p) => p.reread(true)))
+    if (previous.value !== round || busy.value) return
+    const missing = failed.filter((p) => p.reply?.stage === 'failed')
+    if (missing.length) {
+      document
+        .getElementById(missing[0].key)
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      throw Error(missing.map((p) => p.name).join('、') + ' 的本轮回答未同步，请检查官网或补录')
+    }
+  }
+  await sendSummary(site, template, round, () => previous.value === round)
+}
+async function sendSummary(site: Site, template: string, round: Round, current: () => boolean) {
+  const prompt = compose(template, round, panels.value)
   locked.value = true
   try {
     if (!(await access(site))) throw Error('请重新选择并授权网站')
+    if (!current()) return
     forgetFusion()
     const panel = createPane(site, true, true)
     merged.value = panel
     await nextTick()
+    if (!current() || merged.value !== panel) return
     document.getElementById(panel.key)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     await panel.send(crypto.randomUUID(), prompt, round.question)
   } finally {
@@ -435,12 +679,14 @@ async function fuse() {
   }
 }
 async function retry(p: Pane) {
+  if (phase.value) throw Error('请先停止讨论')
   if (p.fusion) return fuse()
   const round = previous.value
   if (!round || p.reply?.id !== round.id || p.reply.sent) throw Error('请重新提问')
-  await p.send(round.id, round.question)
+  await deliver(p, round)
 }
 async function editReply(p: Pane) {
+  if (phase.value) throw Error('请先停止讨论')
   if (!previous.value || p.reply?.id !== previous.value.id) throw Error('本轮未向该网站提问')
   pasted.value = p.reply.text
   manual.value = p
@@ -449,7 +695,12 @@ async function editReply(p: Pane) {
 }
 function confirmReply() {
   if (!manual.value?.reply || !pasted.value.trim()) return
-  Object.assign(manual.value.reply, { text: pasted.value.trim(), error: undefined, stage: 'done' })
+  Object.assign(manual.value.reply, {
+    text: pasted.value.trim(),
+    error: undefined,
+    stage: 'done',
+    edited: true,
+  })
   pasteDialog.value?.close()
 }
 </script>
@@ -457,7 +708,7 @@ function confirmReply() {
   <main v-if="loaded" :class="{ peek: prefs.toolbar === 'auto', bare: prefs.hideComposer }">
     <div v-if="prefs.toolbar === 'auto'" class="peek-zone" @pointerenter="revealToolbar"></div>
     <header ref="toolbar" class="toolbar" :class="{ open: peeked }" @pointerleave="hideToolbar">
-      <div class="brand"><img src="/icon.png" alt="" />AICompare</div>
+      <div class="brand"><img src="/icon.png" alt="" />AskOrbit</div>
       <div class="divider"></div>
       <button
         class="ghost"
@@ -468,8 +719,34 @@ function confirmReply() {
       >
         <PhNotePencil />新建会话
       </button>
+      <Menu class="ghost presets" title="网站组合" :disabled="busy">
+        <template #button
+          ><PhStack /><span class="truncate">{{ activePreset?.name || '网站组合' }}</span
+          ><PhCaretDown class="tiny"
+        /></template>
+        <button
+          v-for="(item, i) in prefs.presets"
+          :key="item.id"
+          :class="{ current: matchesPreset(prefs, item) }"
+          :title="item.active.map((id) => resolve(id).name).join(' · ')"
+          @click="run(() => applyPreset(item))"
+        >
+          <span class="truncate">{{ item.name }}</span>
+          <span class="mini-sites"
+            ><SiteIcon
+              v-for="id in item.active.slice(0, 4)"
+              :key="id"
+              :id="id"
+              :class="{ excluded: item.excluded.includes(id) }"
+          /></span>
+          <PhCheck v-if="matchesPreset(prefs, item)" class="end" />
+          <kbd v-else-if="presetKey(i)">{{ presetKey(i) }}</kbd>
+        </button>
+        <hr v-if="prefs.presets.length" />
+        <button @click="presetsOpen = true"><PhFloppyDisk />保存与管理组合</button>
+      </Menu>
       <div class="end tools">
-        <Menu class="ghost" title="添加面板"
+        <Menu class="ghost" title="添加面板" :disabled="!!phase"
           ><template #button><PhPlus /><span>添加网站</span></template>
           <Choices
             :sites="sites"
@@ -500,7 +777,9 @@ function confirmReply() {
         >
           <PhArrowsInSimple v-if="workspaceFull" /><PhArrowsOutSimple v-else />
         </button>
-        <button class="icon" title="设置" @click="settings = 'general'"><PhGearSix /></button>
+        <button class="icon" title="设置" :disabled="!!phase" @click="settings = 'general'">
+          <PhGearSix />
+        </button>
       </div>
     </header>
     <div class="panels" :class="[layout.id, { dragging }]" :style="panelsStyle">
@@ -521,6 +800,8 @@ function confirmReply() {
         :sites="sites"
         :active="active"
         :full="full === p.key"
+        :shortcut-codes="shortcutCodes"
+        @shortcut="dispatchShortcut"
         :full-mode="prefs.panelFullscreen"
         :reader="reader"
         :weight="weightOf(p)"
@@ -532,7 +813,7 @@ function confirmReply() {
         @full="toggleFull(p.key)"
         @reset="reset(p)"
         @change="(s) => run(() => choose(s, p))"
-        @custom="settings = 'edit'"
+        @custom="openSettings('edit')"
         @selectors="openSelectors(p.site.id)"
         @retry="run(() => retry(p))"
         @manual="run(() => editReply(p))"
@@ -540,27 +821,27 @@ function confirmReply() {
       />
     </div>
     <div v-if="!prefs.hideComposer" class="composer">
-      <textarea
+      <QuestionInput
         ref="input"
         v-model="question"
-        @input="resize"
-        rows="1"
-        aria-label="提问"
-        :placeholder="previous ? '继续追问…' : '输入问题…'"
-        @keydown="keydown"
-      ></textarea>
+        :prefs="prefs"
+        :followup="!!previous"
+        @send="run(send)"
+        @configure="openSettings('questions')"
+      />
       <div class="controls">
         <div class="recipients">
           <button
             v-for="p in panels"
             :key="p.key"
             class="chip"
-            :aria-pressed="p.selected"
-            :title="(p.selected ? '取消发送给' : '发送给') + p.name"
-            @click="p.selected = !p.selected"
+            :disabled="!!phase"
+            :aria-pressed="selected.includes(p)"
+            :title="(selected.includes(p) ? '取消发送给' : '发送给') + p.name"
+            @click="toggleRecipient(p.site.id)"
           >
             <SiteIcon :id="p.site.id" /><span class="truncate">{{ p.name }}</span
-            ><PhCheck v-if="p.selected" weight="bold" />
+            ><PhCheck v-if="selected.includes(p)" weight="bold" />
           </button>
         </div>
         <button
@@ -576,43 +857,130 @@ function confirmReply() {
         >
           <PhCopy />
         </button>
-        <div class="combine">
-          <button
-            class="merge"
-            title="总结本轮回答"
-            :disabled="!previous || busy"
-            @click="run(fuse)"
+        <template v-if="phase">
+          <strong class="phase" role="status"><PhCircleNotch class="spin" />{{ phase }}</strong>
+          <button class="soft red" @click="stopDiscussion"><PhStopCircle />停止讨论</button>
+        </template>
+        <template v-else>
+          <Menu
+            class="ghost mode"
+            :class="{ current: discussion || prefs.auto }"
+            title="提问模式"
+            :disabled="busy"
           >
-            <PhSparkle weight="fill" />{{ prefs.auto ? '自动总结' : '总结' }}
-          </button>
-          <Menu class="target" title="选择总结网站"
-            ><template #button
-              ><SiteIcon :id="target.id" /><span class="truncate">{{ target.name }}</span
+            <template #button
+              ><component :is="mode.icon" /><span>{{ mode.text }}</span
               ><PhCaretDown class="tiny"
             /></template>
-            <button @click="settings = 'fusion'"><PhGearSix />总结设置</button>
-            <hr />
-            <Choices
-              :active="target.id"
-              :sites="sites"
-              @pick="(s) => run(() => setTarget(s))"
-              @add="settings = 'edit'"
-            />
+            <button
+              v-for="m in modes"
+              :key="m.id"
+              :class="{ current: mode.id === m.id }"
+              @click="selectMode(m.id)"
+            >
+              <component :is="m.icon" />{{ m.text }}<PhCheck class="end" v-if="mode.id === m.id" />
+            </button>
           </Menu>
-        </div>
-        <button
-          class="primary send"
-          :title="prefs.enter ? 'Enter 发送 · Shift + Enter 换行' : 'Ctrl / ⌘ + Enter 发送'"
-          :disabled="!allowSend"
-          @click="run(send)"
-        >
-          <PhCircleNotch v-if="busy" class="spin" /><PhPaperPlaneTilt
-            v-else
-            weight="fill"
-          /><span>{{ busy ? '生成中' : '发送' }}</span>
-        </button>
+          <div class="combine">
+            <button
+              class="merge"
+              title="总结本轮回答"
+              :disabled="!previous || busy"
+              @click="run(fuse)"
+            >
+              <PhSparkle weight="fill" />总结
+            </button>
+            <Menu
+              class="target summary-template"
+              :title="'总结模板 · ' + summary.name"
+              aria-label="总结模板"
+            >
+              <template #button
+                ><PhListChecks /><span class="truncate">{{ summary.name }}</span
+                ><PhCaretDown class="tiny"
+              /></template>
+              <button
+                v-for="item in summaries(prefs)"
+                :key="item.id"
+                :class="{ current: summary.id === item.id }"
+                @click="prefs.summaryId = item.id"
+              >
+                <span class="truncate">{{ item.name }}</span><PhCheck
+                  class="end"
+                  v-if="summary.id === item.id"
+                />
+              </button>
+              <hr />
+              <button @click="settings = 'fusion'"><PhGearSix />管理总结模板</button>
+            </Menu>
+            <Menu class="target" title="选择总结网站"
+              ><template #button
+                ><SiteIcon :id="target.id" /><span class="truncate">{{ target.name }}</span
+                ><PhCaretDown class="tiny"
+              /></template>
+              <button @click="settings = 'fusion'"><PhGearSix />总结设置</button>
+              <hr />
+              <Choices
+                :active="target.id"
+                :sites="sites"
+                @pick="(s) => run(() => setTarget(s))"
+                @add="settings = 'edit'"
+              />
+            </Menu>
+          </div>
+          <button
+            class="primary send"
+            :title="prefs.enter ? 'Enter 发送 · Shift + Enter 换行' : 'Ctrl / ⌘ + Enter 发送'"
+            :disabled="!allowSend"
+            @click="run(send)"
+          >
+            <PhCircleNotch v-if="busy" class="spin" /><PhPaperPlaneTilt
+              v-else
+              weight="fill"
+            /><span>{{ busy ? '生成中' : discussion ? '发起讨论' : '发送' }}</span>
+          </button>
+        </template>
       </div>
     </div>
+    <Presets
+      v-if="presetsOpen"
+      :prefs="prefs"
+      :busy="busy"
+      :sites="sites"
+      @close="presetsOpen = false"
+      @save="prefs.presets = $event"
+      @apply="(p) => run(() => applyPreset(p))"
+    />
+    <dialog ref="preview" @click.self="preview?.close()" class="discussion">
+      <div class="modal options">
+        <header>
+          <h2>发起讨论</h2>
+          <button class="icon end" title="关闭" @click="preview?.close()"><PhX /></button>
+        </header>
+        <p class="question-preview">{{ question.trim() }}</p>
+        <div class="step">
+          <strong>1 · 独立回答</strong>
+          <div class="participants">
+            <span v-for="p in selected" :key="p.key"><SiteIcon :id="p.site.id" />{{ p.name }}</span>
+          </div>
+        </div>
+        <div class="step">
+          <strong>2 · 交叉评审</strong>
+          <p>每个参与网站都会收到其他参与网站的首轮回答，并修订自己的答案。</p>
+        </div>
+        <div class="step">
+          <strong>3 · {{ summary.name }}</strong>
+          <p>
+            将原始问题和全部修订回答发送给 <b>{{ target.name }}</b> 总结。
+          </p>
+        </div>
+        <footer>
+          <span>共 {{ selected.length * 2 + 1 }} 次提问</span>
+          <button class="ghost end" @click="preview?.close()">取消</button>
+          <button class="primary" @click="confirmDiscussion">确认并开始</button>
+        </footer>
+      </div>
+    </dialog>
     <Settings
       v-if="settings"
       :page="settings"
@@ -629,13 +997,7 @@ function confirmReply() {
       @save-site="(s) => run(() => saveSite(s))"
       @remove="(s) => run(() => removeSite(s))"
       @close="settings = ''"
-      @save-prompt="
-        (value) => {
-          prefs.prompt = value
-          settings = ''
-          toast('已保存总结提示词')
-        }
-      "
+      @toast="toast"
     />
     <dialog ref="pasteDialog" @close="manual = undefined">
       <form v-if="manual" class="modal options" @submit.prevent="confirmReply">

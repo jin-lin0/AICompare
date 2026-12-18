@@ -1,7 +1,7 @@
 import { markRaw, reactive, type Raw } from 'vue'
 import { BrowserLink, register, pair, requestAccess, prepareFrame } from './browser/link'
 import { canAutoConnect, supportsTabs, isGptConversation, type TabChoice } from './browser/tabs'
-import type { Site, Exchange } from './model'
+import { replyTimeout, type Site, type Exchange } from './model'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 export function createPane(site: Site, native = true, fusion = false) {
@@ -16,12 +16,14 @@ export class Pane {
   link: Raw<BrowserLink>
   messages: Exchange[] = []
   mode: 'preparing' | 'blocked' | 'framed' | 'reader' = 'preparing'
-  selected = true
   session = 0
   revision = 0
   pairing = 0
   lastPrompt = ''
+  replyTimeoutMinutes: number = replyTimeout.default
   sourceTab?: number
+  sourceDocument?: string
+  sourceUrl?: string
   get readsTurns() {
     return this.site.id === 'grok' || this.site.id === 'gpt'
   }
@@ -34,13 +36,9 @@ export class Pane {
     )
   }
   get canReread() {
-    return (
-      this.readsTurns &&
-      !this.inProgress &&
-      this.reply?.sent &&
-      !!this.sourceTab &&
-      this.link.tab?.id === this.sourceTab
-    )
+    if (this.inProgress || !this.reply?.sent) return false
+    if (this.sourceDocument) return this.link.frameDocumentId === this.sourceDocument
+    return !!this.sourceTab && this.link.tab?.id === this.sourceTab && !this.link.frameDocumentId
   }
   status = ''
   frameUrl = ''
@@ -255,6 +253,8 @@ export class Pane {
     this.frameError = ''
     this.lastPrompt = ''
     this.sourceTab = undefined
+    this.sourceDocument = undefined
+    this.sourceUrl = undefined
     this.status = ''
     this.link = markRaw(new BrowserLink(this.site))
     this.mode = 'preparing'
@@ -312,10 +312,13 @@ export class Pane {
       }
       this.status = ''
       const source = this.link.tab?.id
+      const sourceDocument = this.link.frameDocumentId
       await this.link.request('send', id, question)
       if (cancelled()) return
       item.sent = true
       this.sourceTab = source
+      this.sourceDocument = sourceDocument
+      this.sourceUrl = undefined
       await this.receive(item, session)
     } catch (error) {
       if (session !== this.session) return
@@ -341,7 +344,32 @@ export class Pane {
       if (this.session === session) this.inProgress = false
     }
   }
-  async reread() {
+  async syncReader() {
+    const item = this.reply
+    if (
+      this.site.id !== 'yuanbao' ||
+      !this.canReread ||
+      !this.sourceUrl ||
+      item?.stage !== 'done' ||
+      item.edited
+    )
+      return
+    const session = this.session
+    const result = await this.link.request('read', item.id).catch(() => undefined)
+    if (
+      session !== this.session ||
+      this.reply !== item ||
+      !this.canReread ||
+      item.edited ||
+      !result?.complete ||
+      result.busy ||
+      result.url !== this.sourceUrl
+    )
+      return
+    if (result.text && result.text.length > item.text.length && result.text.startsWith(item.text))
+      item.text = result.text
+  }
+  async reread(forSummary = false) {
     const item = this.reply
     if (!this.canReread || !item) return
     const session = this.session
@@ -349,7 +377,8 @@ export class Pane {
     item.stage = 'waiting'
     item.error = undefined
     try {
-      await this.receive(item, session)
+      await this.receive(item, session, forSummary)
+      if (this.session === session) item.edited = false
     } catch (error) {
       if (session !== this.session) return
       item.error = message(error)
@@ -358,13 +387,13 @@ export class Pane {
       if (this.session === session) this.inProgress = false
     }
   }
-  async receive(item: Exchange, session: number) {
-    const started = Date.now()
-    let changed = started
-    let sawBusy = false
+  async receive(item: Exchange, session: number, forSummary = false) {
+    const expectedUrl = this.sourceUrl
+    let changed = Date.now()
+    let lastBusy: number | undefined
     let reconnecting = 0
     let needPrompt = false
-    while (Date.now() - started < 360000) {
+    while (this.session === session) {
       await wait(item.text ? 400 : 250)
       if (session !== this.session) return
       let result
@@ -382,6 +411,10 @@ export class Pane {
         continue
       }
       if (session !== this.session) return
+      if (!this.readsTurns && result.url) {
+        if (expectedUrl && expectedUrl !== result.url) throw Error('官网会话已切换，请核对后补录')
+        this.sourceUrl = result.url
+      }
       needPrompt = !!result.needPrompt
       const text = result.text || ''
       if (text && text !== item.text) {
@@ -390,21 +423,27 @@ export class Pane {
         item.stage = 'generating'
       }
       const idle = Date.now() - changed
-      if (!text && idle >= (result.busy ? 90000 : this.readsTurns ? 60000 : 20000))
+      const timedOut = idle >= this.replyTimeoutMinutes * 60_000
+      if (!text && (timedOut || (forSummary && !result.busy && !needPrompt)))
         throw Error(
           result.readIssue || (this.readsTurns ? '未读到本轮回答' : '未读到回答，请查看官网或补录'),
         )
       if (result.busy) {
-        sawBusy = true
-        if (text && idle >= 45000) throw Error('生成状态未更新，请查看官网')
+        lastBusy = Date.now()
+        if (timedOut) throw Error('生成状态未更新，请查看官网')
         continue
       }
-      if (text && idle >= (sawBusy ? 1200 : 3000)) {
+      // 元宝的分块之间可能停顿数秒，缺少完成标记时多等一次更新。
+      const yuanbao = this.site.id === 'yuanbao'
+      const settleMs =
+        yuanbao && result.complete === false ? 8000 : lastBusy !== undefined ? 1200 : 3000
+      const stable =
+        yuanbao && lastBusy !== undefined ? Math.min(idle, Date.now() - lastBusy) : idle
+      if (text && stable >= settleMs) {
         item.stage = 'done'
         return
       }
     }
-    throw Error('未等到完整回答，请检查官网')
   }
 }
 export function message(e: unknown) {

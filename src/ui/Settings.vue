@@ -9,7 +9,9 @@ import {
   PhGlobe,
   PhCaretDown,
 } from '@phosphor-icons/vue'
-import { defaultPrompt, normalizeUrl, type Site, type Preferences } from '../model'
+import ShortcutSettings from './ShortcutSettings.vue'
+import TemplateEditor from './TemplateEditor.vue'
+import { normalizeUrl, replyTimeout, type Site, type Preferences } from '../model'
 import { validateSelectors, type SelectorValues, type InspectSelectors } from '../selectors'
 import SelectorSettings from './SelectorSettings.vue'
 import Menu from './Menu.vue'
@@ -31,20 +33,21 @@ const emit = defineEmits<{
   saveSite: [s: Site]
   saveSelectors: [id: string, rules: SelectorValues]
   remove: [s: Site]
-  savePrompt: [value: string]
+  toast: [message: string]
   options: [value: Partial<Preferences>]
   reset: []
 }>()
 const dialog = ref<HTMLDialogElement>()
 const hostname = (url: string) => new URL(url).hostname
 const section = ref(props.page)
-const prompt = ref(props.prefs.prompt)
 const form = ref<Site>({ name: '', id: '', url: '' })
 const error = ref('')
 const pages = [
   ['general', '通用'],
   ['style', '样式'],
+  ['questions', '提问模板'],
   ['fusion', '回答总结'],
+  ['shortcuts', '快捷键'],
   ['sites', '自定义网站'],
   ['selectors', '网站选择器'],
 ]
@@ -120,6 +123,23 @@ onMounted(() => dialog.value?.showModal())
             :checked="prefs.confirmReset"
             @change="emit('options', { confirmReset: !prefs.confirmReset })"
         /></label>
+        <div class="line">
+          <label for="reply-timeout">回答无更新超时</label>
+          <span>{{ prefs.replyTimeoutMinutes }} 分钟</span>
+        </div>
+        <input
+          id="reply-timeout"
+          type="range"
+          :min="replyTimeout.min"
+          :max="replyTimeout.max"
+          :value="prefs.replyTimeoutMinutes"
+          :aria-valuetext="prefs.replyTimeoutMinutes + ' 分钟'"
+          @input="
+            emit('options', {
+              replyTimeoutMinutes: ($event.target as HTMLInputElement).valueAsNumber,
+            })
+          "
+        />
         <div class="line">
           默认模式
           <div class="modes" role="group" aria-label="默认模式">
@@ -226,23 +246,24 @@ onMounted(() => dialog.value?.showModal())
             :checked="prefs.auto"
             @change="emit('options', { auto: !prefs.auto })"
         /></label>
-        <div class="line">
-          <label for="prompt">总结提示词</label
-          ><button class="ghost" @click="prompt = defaultPrompt">
-            <PhArrowCounterClockwise />恢复默认
-          </button>
-        </div>
-        <textarea id="prompt" v-model="prompt" rows="6" maxlength="12000"></textarea>
-        <footer>
-          <button
-            class="primary"
-            :disabled="!prompt.trim()"
-            @click="emit('savePrompt', prompt.trim())"
-          >
-            保存提示词
-          </button>
-        </footer>
+        <TemplateEditor
+          summary
+          :prefs="prefs"
+          @options="emit('options', $event)"
+          @toast="emit('toast', $event)"
+        />
       </div>
+      <TemplateEditor
+        v-if="section === 'questions'"
+        :prefs="prefs"
+        @options="emit('options', $event)"
+        @toast="emit('toast', $event)"
+      />
+      <ShortcutSettings
+        v-if="section === 'shortcuts'"
+        :prefs="prefs"
+        @options="emit('options', $event)"
+      />
       <SelectorSettings
         v-if="section === 'selectors'"
         :sites="sites"

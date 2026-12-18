@@ -1,0 +1,7 @@
+{
+  "extensionName": { "message": "AskOrbit – Compare AI Answers Side by Side" },
+  "extensionDescription": {
+    "message": "Ask once. See every angle. Compare AI answers side by side, let the AIs review each other's replies, and get a summary."
+  },
+  "actionTitle": { "message": "Open AskOrbit" }
+}

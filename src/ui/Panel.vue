@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, watchEffect, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import {
   PhArrowsInSimple,
   PhArrowsOutSimple,
@@ -32,6 +32,7 @@ const props = defineProps<{
   pane: Pane
   sites: Site[]
   active: string[]
+  shortcutCodes: string[]
   full: boolean
   fullMode: PanelFullscreen
   reader: boolean
@@ -43,6 +44,7 @@ const props = defineProps<{
   count: number
 }>()
 const emit = defineEmits<{
+  shortcut: [code: string]
   close: []
   full: []
   weight: [weight: number]
@@ -61,6 +63,13 @@ const keepBottom = ref(true)
 const read = ref(props.reader)
 const frame = ref<HTMLIFrameElement>()
 const showFrame = computed(() => !!props.pane.frameUrl && !read.value)
+watchEffect((onCleanup) => {
+  if (!props.shortcutCodes.length || !showFrame.value) return
+  const stop = props.pane.link.listenShortcuts(props.shortcutCodes, (code) =>
+    emit('shortcut', code),
+  )
+  if (stop) onCleanup(stop)
+})
 function ready(event: MessageEvent) {
   if (
     !frame.value ||
@@ -122,6 +131,10 @@ async function run(action: () => Promise<unknown>) {
   } catch (error) {
     emit('toast', message(error))
   }
+}
+function showReader() {
+  read.value = true
+  void props.pane.syncReader()
 }
 async function showOriginal() {
   if (props.pane.mode === 'preparing') return
@@ -343,7 +356,7 @@ onBeforeUnmount(() => mark(false))
             >
               官网
             </button>
-            <button title="阅读模式" :aria-pressed="!showFrame" @click="read = true">阅读</button>
+            <button title="阅读模式" :aria-pressed="!showFrame" @click="showReader">阅读</button>
           </div>
           <button
             class="icon"

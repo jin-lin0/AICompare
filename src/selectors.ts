@@ -117,8 +117,19 @@ const sites: Record<
   yuanbao: {
     input: '.ql-editor[contenteditable=true]',
     send: '#yuanbao-send-btn, .agent-chat__input-box__send, [class*="send-btn"], [data-new-input-control="send"]',
-    answer:
-      '.hyc-common-markdown-style, .agent-chat__bubble--ai .hyc-content-md, .hyc-content-md, .hyc-common-markdown',
+    question: '.agent-chat__bubble--human,.agent-chat__conv--human,' + commonUser,
+    answer: ordered(
+      '.agent-chat__bubble--ai,' + commonAssistant,
+      '.hyc-content-md,.hyc-common-markdown-style,.hyc-common-markdown',
+      generic.answer,
+    ),
+    content: ordered('.agent-chat__conv--ai__speech_show', '.agent-chat__bubble__content'),
+    complete: ordered(
+      '.agent-chat__conv--ai__toolbar :is([aria-label="重新生成"],[title="重新生成"],.agent-chat__question-toolbar__copy-wrapper)',
+      '.hyc-content-md-done',
+    ),
+    streaming:
+      '.hyc-content-loading,.hyc-content-md__waiting,.is-generating,[data-streaming=true],[aria-busy=true]',
   },
   gemini: {
     input: 'rich-textarea [contenteditable=true],.ql-editor[role="textbox"][contenteditable=true]',
@@ -172,11 +183,12 @@ const streaming = '[aria-busy=true],[data-streaming=true],.result-streaming'
 export function defaultsFor(id: string): SelectorValues {
   const site = sites[id]
   if (!site) return { stop, ...generic }
-  const turn = id === 'gpt' || id === 'grok'
+  const turn = !!site.question
   return {
-    stop,
-    ...site,
+    stop:
+      id === 'yuanbao' ? ordered('[data-new-input-control="stop"],#yuanbao-stop-btn', stop) : stop,
     ...(turn ? { streaming } : {}),
+    ...site,
     input: ['kimi', 'yuanbao', 'deepseek'].includes(id)
       ? ordered(site.input, generic.input)
       : site.input,
@@ -186,9 +198,7 @@ export function defaultsFor(id: string): SelectorValues {
 }
 
 export function keysFor(id: string) {
-  return id === 'gpt' || id === 'grok'
-    ? selectorKeys
-    : (['input', 'send', 'answer', 'stop'] as const)
+  return sites[id]?.question ? selectorKeys : (['input', 'send', 'answer', 'stop'] as const)
 }
 
 export function overridesFor(site: SelectorValues): SelectorValues {

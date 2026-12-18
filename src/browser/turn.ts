@@ -19,7 +19,10 @@ const status =
 
 // A user CSS selector is always one expression, including multiline selectors.
 // Never try unrelated fallback elements when an explicit selector stops matching.
-export function selectorGroups(site: Site, key: 'input' | 'send' | 'answer' | 'content'): string[] {
+export function selectorGroups(
+  site: Site,
+  key: 'input' | 'send' | 'answer' | 'content' | 'complete',
+): string[] {
   const override = site[key]
   return override ? [override] : site.defaults?.[key]?.split(',\n') || []
 }
@@ -50,9 +53,30 @@ function key(node?: HTMLElement) {
   )
 }
 
-function clean(node: HTMLElement) {
+const yuanbaoExtras = [
+  '.agent-chat__bubble__prefix',
+  '.agent-chat__bubble__suffix',
+  '.agent-chat__toolbar',
+  '.agent-chat__conv--ai__toolbar',
+  '.hyc-component-deep-search-agent__think__header-container',
+  '.hyc-component-deep-search-agent__think',
+  '.hyc-component-reasoner__think',
+  '.hyc-component-deepsearch-cot__think',
+  '.hyc-common-markdown-style-cot',
+  '.hyc-content-tool-process',
+  '.hyc-content-md__debug-copy',
+  '.hyc-content-md__reading-btn',
+  '.hyc-content-md__expand',
+  '.hyc-common-markdown__code-footer',
+  '.hyc-common-markdown__table-actions',
+  '.hyc-common-markdown__table-actions-sticky',
+  '.ybc-li-component__dot-wp',
+].join(',')
+function clean(node: HTMLElement, yuanbao = false) {
   const copy = node.cloneNode(true) as HTMLElement
-  copy.querySelectorAll(chromeElements).forEach((child) => child.remove())
+  copy
+    .querySelectorAll(yuanbao ? chromeElements + ',' + yuanbaoExtras : chromeElements)
+    .forEach((child) => child.remove())
   return copy
 }
 
@@ -89,7 +113,9 @@ export function readTurn(site: Site, markdown: (element: HTMLElement) => string)
   const question = users.at(-1)
   const bubble =
     question?.querySelector<HTMLElement>(
-      '[data-user-message-bubble=true],.response-content-markdown',
+      id === 'yuanbao' && !site.question
+        ? '.agent-chat__bubble__content'
+        : '[data-user-message-bubble=true],.response-content-markdown',
     ) || question
   const user = bubble ? questionText(bubble) : undefined
   if (site.question && !user) return { count: 0, text: '' }
@@ -110,7 +136,12 @@ export function readTurn(site: Site, markdown: (element: HTMLElement) => string)
       if (fallback.length) break
     }
   }
-  const root = candidate || fallback.at(-1)
+  let root = candidate || fallback.at(-1)
+  const yuanbao = id === 'yuanbao'
+  if (yuanbao && !candidate && root) {
+    const item = root.closest<HTMLElement>('.agent-chat__list__item,[data-message-id]')
+    if (item && afterQuestion(item)) root = item
+  }
   const base = {
     count: replies.length + fallback.length,
     user,
@@ -119,15 +150,35 @@ export function readTurn(site: Site, markdown: (element: HTMLElement) => string)
   }
   if (!root) return { ...base, text: '', waiting: !!question }
   const done = site.complete || defaults?.complete
-  const complete = !!done && !!(root.closest(done) || root.querySelector(done))
-  const copy = clean(root)
+  const copy = clean(root, yuanbao)
+  let complete = !!done && !!(root.closest(done) || root.querySelector(done))
   let statusOnly = false
   const streaming = site.streaming || defaults?.streaming
-  const waiting =
+  let waiting =
     !!streaming &&
     (site.streaming
       ? !!(root.closest(streaming) || root.querySelector(streaming))
       : !!(root.matches(streaming) || copy.querySelector(streaming)))
+  if (yuanbao) {
+    copy
+      .querySelectorAll('.hyc-content-md__waiting,.hyc-content-loading')
+      .forEach((el) => el.remove())
+    if (!site.complete && done) {
+      const [controls, block] = selectorGroups(site, 'complete')
+      const speech = copy.querySelectorAll('.agent-chat__conv--ai__speech_show')
+      const tail = Array.from(
+        (speech[speech.length - 1] || copy).querySelectorAll('.hyc-content-md'),
+      ).at(-1)
+      const blockDone = (tail || copy).matches(block || done)
+      // 新版元宝的首块可能已标记完成，整条回答结束后才会显示本轮操作栏。
+      if (speech.length && block && root.matches('.agent-chat__bubble--ai')) {
+        complete = !waiting && (!tail || blockDone) && outermost(root, controls).length > 0
+        waiting = !complete
+      } else {
+        complete = !waiting && blockDone
+      }
+    }
+  }
   for (const el of copy.querySelectorAll(
     '[role=status],[role=alert],.loading-text,p,span,h1,h2,h3,h4,strong',
   )) {
@@ -148,7 +199,7 @@ export function readTurn(site: Site, markdown: (element: HTMLElement) => string)
     }
     const matches = outermost(source, selector)
     if (matches.length) {
-      parts = site.content ? matches.map(clean) : matches
+      parts = site.content ? matches.map((el) => clean(el, yuanbao)) : matches
       break
     }
   }

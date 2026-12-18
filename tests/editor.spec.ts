@@ -313,3 +313,79 @@ describe('ChatGPT 的编辑器与发送按钮', () => {
     await pending
   })
 })
+
+describe('元宝多块回答', () => {
+  const yuanbao = site('yuanbao')
+  it('同一条气泡合并段落、代码和表格，跳过推理、上一轮、提问及工具栏', () => {
+    document.body.innerHTML = `
+      <section class="agent-chat__bubble--ai"><div class="hyc-content-md">上一轮旧答案</div></section>
+      <section class="agent-chat__bubble--human"><div class="hyc-content-md">用户提问</div></section>
+      <section class="agent-chat__bubble--ai">
+        <div class="agent-chat__bubble__content">
+          <div class="hyc-component-reasoner__think"><div class="hyc-content-md">内部推理</div></div>
+          <div class="hyc-content-md hyc-content-md-done"><div class="hyc-common-markdown-style">完整结论</div></div>
+          <pre><code>const ms = 25</code></pre>
+          <div class="hyc-common-markdown"><table><tr><th>列名</th></tr><tr><td>表中数据</td></tr></table></div>
+          <div class="hyc-content-md hyc-content-md-done">下面</div>
+        </div>
+        <div class="agent-chat__bubble__suffix">复制分享</div>
+      </section>
+      <div hidden class="agent-chat__bubble--ai"><div class="hyc-content-md">隐藏答案</div></div>`
+    const reply = snapshot(yuanbao)
+    expect(reply.text).toMatch(/完整结论[\s\S]*const ms = 25[\s\S]*表中数据[\s\S]*下面/)
+    expect(reply.text.match(/完整结论/g)).toHaveLength(1)
+    expect(reply.text).not.toMatch(/旧答案|内部推理|用户提问|复制分享|隐藏答案/)
+    expect(reply.complete).toBe(true)
+  })
+  it('没有内层正文容器时也保留混排的普通段落和 Markdown 块', () => {
+    document.body.innerHTML =
+      '<section class="agent-chat__bubble--ai"><div class="hyc-content-md">下面</div><p>第二段</p><pre><code>const x = 1</code></pre><p>结论</p></section>'
+    expect(snapshot(yuanbao).text).toMatch(/下面[\s\S]*第二段[\s\S]*const x = 1[\s\S]*结论/)
+  })
+  it('第二轮问题已出现但新答案还没有出现时，不返回之前的答案或问题本身', () => {
+    document.body.innerHTML =
+      '<div class="agent-chat__bubble--ai"><div class="hyc-content-md">旧回答</div></div><div class="agent-chat__bubble--human"><div class="hyc-content-md">新问题</div></div>'
+    expect(snapshot(yuanbao)).toMatchObject({ text: '', waiting: true })
+  })
+  it('最后一块仍在生成时，前一个完成标记不能结束整轮', () => {
+    document.body.innerHTML =
+      '<div class="agent-chat__bubble--ai"><div class="hyc-content-md hyc-content-md-done">开头</div><div class="hyc-content-md">正文<span class="hyc-content-md__waiting">加载进度</span></div></div>'
+    expect(snapshot(yuanbao)).toMatchObject({
+      waiting: true,
+      complete: false,
+      text: '开头\n\n正文',
+    })
+  })
+})
+
+it('元宝用当前气泡的操作栏确认真实短回答，已隐藏的旧版本和推荐问题不算正文', () => {
+  const yuanbao = site('yuanbao')
+  document.body.innerHTML = `
+    <div class="agent-chat__bubble--human"><div class="agent-chat__bubble__content">只答一个词</div><div>复制</div></div>
+    <div class="agent-chat__bubble--ai">
+      <div class="agent-chat__bubble__content">
+        <div class="agent-chat__conv--ai__speech_hide">旧的回答版本</div>
+        <div class="agent-chat__conv--ai__speech_show">
+          <div class="hyc-content-md hyc-content-md-done">Google</div>
+        </div>
+        <div class="agent-chat__conv--ai__toolbar">
+          <div class="agent-chat__question-toolbar__copy-wrapper"></div>推荐问题
+        </div>
+      </div>
+    </div>`
+  expect(snapshot(yuanbao)).toMatchObject({
+    user: '只答一个词',
+    text: 'Google',
+    complete: true,
+    waiting: false,
+  })
+  document.querySelector('.hyc-content-md')!.classList.remove('hyc-content-md-done')
+  expect(snapshot(yuanbao)).toMatchObject({ text: 'Google', complete: false, waiting: true })
+  document.querySelector('.agent-chat__conv--ai__toolbar')!.remove()
+  document.querySelector('.hyc-content-md')!.classList.add('finished')
+  expect(snapshot({ ...yuanbao, complete: '.finished' })).toMatchObject({
+    text: 'Google',
+    complete: true,
+    waiting: false,
+  })
+})

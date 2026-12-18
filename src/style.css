@@ -760,7 +760,7 @@ input::placeholder {
   border-radius: 10px;
   min-width: 0;
 }
-.combine button {
+.combine > button {
   color: var(--purple);
   height: 35px;
 }
@@ -787,8 +787,8 @@ input::placeholder {
   width: 16px;
   height: 16px;
 }
-.combine button:hover:not(:disabled),
-.combine button[aria-expanded='true'] {
+.combine > button:hover:not(:disabled),
+.combine > button[aria-expanded='true'] {
   background: #e9e6ff;
   color: var(--purple);
 }
@@ -1064,4 +1064,244 @@ summary {
 
 body {
   font: inherit;
+}
+
+.presets {
+  max-width: 180px;
+}
+.mini-sites,
+.phase,
+.participants,
+.participants span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mini-sites {
+  margin-left: auto;
+  gap: 4px;
+}
+.mini-sites .excluded {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+.mini-sites .logo {
+  width: 15px;
+  height: 15px;
+}
+.preset-item {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.preset-details {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.preset-details small,
+.step p,
+.discussion footer span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.modal .line input {
+  min-width: 0;
+}
+.modal nav {
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.modal .templates {
+  gap: 10px;
+}
+.templates .line .soft {
+  max-width: 50%;
+}
+.templates .line .soft span {
+  color: inherit;
+  font-size: 13px;
+}
+.templates .line + textarea {
+  margin-top: -5px;
+}
+.key-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.key-list .binding-key {
+  padding-right: 0;
+}
+.key-list .binding-key[aria-pressed='true'] kbd {
+  color: var(--purple);
+  border-color: var(--purple);
+}
+.key-list.muted {
+  opacity: 0.5;
+}
+.key-group {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0 4px;
+}
+.key-error {
+  font-size: 12px;
+  text-align: right;
+}
+.key-list .preset-keys {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.preset-keys[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.presets + .menu {
+  max-width: min(380px, 95vw);
+}
+kbd {
+  font-family: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  color: var(--muted);
+  background: #fafbfe;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.question-input {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  position: relative;
+}
+.question-input textarea {
+  min-width: 0;
+}
+.template-trigger {
+  height: 29px;
+  margin-top: -2px;
+  color: var(--muted);
+}
+.template-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  max-height: min(290px, 48vh);
+  z-index: 6;
+}
+.template-menu input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.phase {
+  color: var(--purple);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.discussion {
+  width: min(490px, 94vw);
+}
+.question-preview {
+  background: var(--hover);
+  border-radius: 10px;
+  padding: 12px;
+  overflow: auto;
+  max-height: 18vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.step {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.participants {
+  flex-wrap: wrap;
+}
+.participants span {
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 4px 10px;
+}
+.discussion footer {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+@media (max-width: 1050px) {
+  .summary-template span {
+    display: none;
+  }
+  .controls {
+    gap: 7px;
+  }
+  .controls .mode {
+    padding: 0 7px;
+  }
+}
+@media (max-width: 850px) {
+  .presets {
+    max-width: 115px;
+  }
+  .controls {
+    flex-wrap: wrap;
+  }
+  .recipients {
+    width: 100%;
+    margin-bottom: 3px;
+  }
+  .controls .mode,
+  .phase {
+    margin-right: auto;
+  }
+}
+@media (max-width: 650px) {
+  .presets span,
+  .presets .tiny,
+  .template-trigger span {
+    display: none;
+  }
+  .template-trigger {
+    padding: 0 6px;
+  }
+  .controls .mode,
+  .combine .target {
+    padding: 0 7px;
+    gap: 5px;
+  }
+  .toolbar .presets {
+    width: 32px;
+  }
+}
+@media (max-width: 490px) {
+  .combine .tiny,
+  .mode .tiny {
+    display: none;
+  }
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .modal .preset-item {
+    gap: 2px;
+  }
+  .modal .templates .line {
+    gap: 3px;
+  }
+}
+@media (max-width: 370px) {
+  .mode span {
+    display: none;
+  }
+  .controls {
+    gap: 3px;
+  }
 }

@@ -65,7 +65,7 @@ describe('网站选择器', () => {
     saveSelectors(prefs, site.id, {})
     expect(prefs.sites).toEqual([{ id: site.id, name: site.name, url: site.url }])
   })
-  it.each(['gpt', 'grok'])('%s 仍按本轮用户问题提取正文，处理生成和结束状态', (id) => {
+  it.each(['gpt', 'grok', 'yuanbao'])('%s 仍按本轮用户问题提取正文，处理生成和结束状态', (id) => {
     const site: Site = {
       ...builtin.find((s) => s.id === id)!,
       question: '.visitor',
