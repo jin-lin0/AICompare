@@ -24,7 +24,7 @@
 
 AskOrbit 对通过 Chrome API 获取的数据的使用和传输遵守 Chrome 应用商店的[有限使用要求](https://developer.chrome.com/docs/webstore/program-policies/limited-use)。开发者不出售用户数据，不将其用于广告、信用评估、贷款或与上述功能无关的用途。扩展不包含第三方分析或广告追踪工具。
 
-如有隐私问题，请通过 [GitHub Issues](https://github.com/jin-lin0/AICompare/issues) 联系维护者。该页面公开可见，请勿提交私人对话、账号凭据或其他敏感信息。
+如有隐私问题，请通过 [GitHub Issues](https://github.com/jin-lin0/AskOrbit/issues) 联系维护者。该页面公开可见，请勿提交私人对话、账号凭据或其他敏感信息。
 
 ## English
 
@@ -50,4 +50,4 @@ Your browser connects directly to each website when you open a panel or connect 
 
 AskOrbit's use and transfer of data obtained through Chrome APIs comply with the Chrome Web Store's [Limited Use requirements](https://developer.chrome.com/docs/webstore/program-policies/limited-use). The developer does not sell user data or use it for advertising, credit decisions, lending or purposes unrelated to the features described here. The extension includes no third-party analytics or advertising trackers.
 
-Contact the maintainer through [GitHub Issues](https://github.com/jin-lin0/AICompare/issues) with privacy questions. Issues are public. Please leave out private conversations, account credentials and other sensitive information.
+Contact the maintainer through [GitHub Issues](https://github.com/jin-lin0/AskOrbit/issues) with privacy questions. Issues are public. Please leave out private conversations, account credentials and other sensitive information.
